@@ -49,3 +49,14 @@ SDK 接入不授权修改公共契约、固定测试、调用授权或预算。�
 | 接受范围、未覆盖项、处理意见及回退版本 | 待填 |
 
 本单的发布状态为“接收入口已共享、确认待提供”。没有代填签名，也没有替 O 修改 TEST-001/INTB-001 的实际完成状态。
+
+## 2026-12-03 接收补充：原生 unittest
+
+上文是 11 月 4 日候选快照。接收本轮更新时，以 [当前交付的发布绑定](../local_v2_handoff_v0.4.0.md)选择新固定 B 提交，不把新功能归到原 c5e04a4。
+
+- 从公开工厂核对 `extensions.srp_b.supported_test_frameworks`、`unittest_command`，确认 pytest 和标准 unittest discovery 都在声明范围。
+- 原样传入 A 的代码、公开测试和构建清单，使用 `python -m unittest discover -s tests -p test_*.py -v`；目标代码只在独立 Docker 执行。
+- 核对成功、失败、错误、跳过、子测试的实际结果；零测试不得判 passed，超时与未知结果不得伪造完整通过。
+- 核对 `ExecutionResult.extensions.srp_b.execution_driver` 的采集器和声明命令，以及固定测试、父版本和执行配置哈希。
+- A 生成公开测试的接收、固定与反馈诊断已有本地技术证据；O 自动采纳测试的正式政策与三组真实链仍待确认。
+- 按 [最新 A 联调配置](config.abc-affef.offline.example.json)复现时明确标注 A/C 离线替身；接收人和签收意见仍由实际接收方填写。

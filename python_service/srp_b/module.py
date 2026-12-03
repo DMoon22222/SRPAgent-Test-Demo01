@@ -55,6 +55,8 @@ class BModule:
         self._lock = threading.RLock()
 
     def capabilities(self):
+        from .sandbox import UNITTEST_COMMAND
+
         result = {
             "service_name": "B", "schema_version": "2.0", "schema_versions": ["2.0"],
             "operations": list(OPERATIONS), "supported_languages": ["python"],
@@ -64,6 +66,8 @@ class BModule:
             "execution_guarantees": {"backend": "docker", "host_target_execution": False,
                                       "unsupported_policies": "rejected", "runtime": "observed per execution"},
             "extensions": {"srp_b": {"implementation_version": __version__, "diagnosis": "anthropic" if self.claude else "rule_based",
+                                       "supported_test_frameworks": ["pytest", "unittest"],
+                                       "unittest_command": list(UNITTEST_COMMAND),
                                        "model_calls": 1 if self.claude else 0, "configured_image": self.image,
                                        "model": self.claude.model if self.claude else None,
                                        "max_model_calls_per_diagnosis": 1 if self.claude else 0,
@@ -355,12 +359,15 @@ class BModule:
                    "package_versions": observed.pop("package_versions"), "image_digest": observed.pop("image_digest"),
                    "dependency_lock_ref": None, "isolation_guarantees": observed.pop("isolation_guarantees"),
                    "measurement_status": observed.pop("measurement_status")}
+        driver = observed.pop("execution_driver", None)
         result = {"schema_version": "2.0", "created_at": utcnow(), "producer": "B", "execution_id": execution_id,
                   "task_id": request["task_id"], "attempt_id": request["attempt_id"],
                   "code_artifact_id": code["artifact_id"], "revision": code["revision"], "code_hash": code["content_hash"],
                   "test_artifact_id": tests["artifact_id"], "test_hash": tests["test_hash"],
                   "execution_config_hash": context["execution_config_hash"], "purpose": payload["purpose"],
                   "execution_context": context, "visibility": request["visibility"], **observed}
+        if driver is not None:
+            result["extensions"] = {"srp_b": {"execution_driver": driver}}
         self.registry.validate("ExecutionResult", result)
         check_execution_cases(result)
         return result

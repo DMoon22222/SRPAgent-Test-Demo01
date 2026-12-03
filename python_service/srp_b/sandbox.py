@@ -26,6 +26,8 @@ from .structured_errors import evidence_sources, parse_sources, wire_frames
 OUTPUT_LIMIT = 1024 * 1024
 RETAIN_BYTES = 32 * 1024
 REPORT_LIMIT = 2 * 1024 * 1024
+UNITTEST_COMMAND = ["python", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"]
+UNITTEST_REPORTER = Path(__file__).with_name("unittest_runner.py").read_text(encoding="utf-8")
 PROBE = (
     "import sys,json,importlib.metadata as m; "
     "print(json.dumps({'runtime':{'name':'python','version':sys.version.split()[0]},"
@@ -175,10 +177,13 @@ class DockerRunner:
             if any(other != scope and (scope.startswith(other + "/") or other.startswith(scope + "/")) for other in writes):
                 raise ValueError("OVERLAPPING_WRITE_PATHS")
         command = manifest["test_command"]
-        if len(command) < 4 or command[:3] not in (["python", "-m", "pytest"], ["python3", "-m", "pytest"]):
+        native_unittest = command == UNITTEST_COMMAND
+        if not native_unittest and (len(command) < 4 or command[:3] not in (["python", "-m", "pytest"], ["python3", "-m", "pytest"])):
             raise ValueError("TEST_COMMAND_NOT_SUPPORTED")
         tests = [f["path"] for f in payload["test_artifact"]["files"]]
-        for target in command[3:]:
+        if native_unittest and (not tests or any(not p.startswith("tests/") for p in tests)):
+            raise ValueError("UNAUTHORIZED_TEST_TARGET")
+        for target in (["tests"] if native_unittest else command[3:]):
             relative_path(target)
             if target.startswith("-") or not any(p == target or p.startswith(target.rstrip("/") + "/") for p in tests):
                 raise ValueError("UNAUTHORIZED_TEST_TARGET")
@@ -293,8 +298,18 @@ class DockerRunner:
             report_path.write_bytes(b"")
             report_path.chmod(0o666)
             args = self.create_args(name, image_id, policy, workspace)
-            args += ["-m", "pytest", "-q", "--color=no", "--tb=short", "-p", "no:cacheprovider",
-                     "--junitxml=/workspace/tmp/b-junit.xml", *payload["build_manifest"]["test_command"][3:]]
+            native_unittest = payload["build_manifest"]["test_command"] == UNITTEST_COMMAND
+            if native_unittest:
+                args += ["-I", "-c", UNITTEST_REPORTER]
+            else:
+                args += ["-m", "pytest", "-q", "--color=no", "--tb=short", "-p", "no:cacheprovider",
+                         "--junitxml=/workspace/tmp/b-junit.xml", *payload["build_manifest"]["test_command"][3:]]
+            observation["execution_driver"] = {
+                "framework": "unittest" if native_unittest else "pytest",
+                "declared_command": list(payload["build_manifest"]["test_command"]),
+                "collector": "b-stdlib-unittest-junit-v1" if native_unittest else "pytest-junitxml",
+                "collector_sha256": digest(UNITTEST_REPORTER) if native_unittest else None,
+            }
             target_created = True
             created = run(args)
             if created.returncode:

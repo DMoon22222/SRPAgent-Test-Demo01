@@ -57,6 +57,9 @@ def test_capability_is_valid_json_and_isolated(tmp_path):
     capability = module.capabilities()
     ContractRegistry().validate("CapabilityDescriptor", capability)
     assert capability["supported_diagnosis_modes"] == ["static_feedback", "feedback_only"]
+    assert capability["extensions"]["srp_b"]["supported_test_frameworks"] == ["pytest", "unittest"]
+    assert capability["extensions"]["srp_b"]["unittest_command"] == [
+        "python", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"]
     capability["operations"].clear()
     assert len(module.capabilities()["operations"]) == 3
 

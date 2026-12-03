@@ -17,7 +17,7 @@
 | 能力 | 逻辑操作 | 主要输出与行为 |
 |---|---|---|
 | 静态检查 | `/api/v2/validate/static` | 使用 AST 检查 Python 语法、入口及制品完整性，返回 `StaticCheckReport`，不运行目标代码 |
-| 受控执行 | `/api/v2/execute` | 根据固定代码、测试、构建清单与执行政策，在独立 Docker 容器中运行 pytest，返回 `ExecutionResult` |
+| 受控执行 | `/api/v2/execute` | 根据固定代码、测试、构建清单与执行政策，在独立 Docker 容器中运行 pytest 或受控 unittest discovery，返回逐用例 `ExecutionResult` |
 | 错误诊断 | `/api/v2/diagnose` | 支持 `static_feedback`、`feedback_only`，基于已有静态或执行事实返回 `DiagnosticResult`，包含根因假设、证据指针及检索建议 |
 
 - **执行事实采集**：记录逐测试结果、限量 stdout/stderr、实际运行环境与墙钟时间，区分测试失败、超时、OOM、信号、政策拒绝和基础设施故障。
@@ -25,7 +25,9 @@
 - **契约与授权校验**：保留完整 v2 消息信封，检查授权、预算、截止时间、制品哈希、代码版本和固定测试；受保护验收反馈按可见性约束交接。
 - **持久化与重放**：私有 SQLite 日志保存事实及完成响应；相同调用重放返回原结果，未确认完成的执行保留未知状态，避免自动重复执行。
 
-默认 v2 诊断复用已有规则提取器，模型与检索调用均为零。0.4.0 可显式配置 `diagnosis_backend="anthropic"`，通过官方 SDK 对已有公开证据生成根因假设和建议，并记录实际用量；安装配置及验证边界见 [Claude 接入说明](docs/claude_sdk_integration.md)。M1 支持 Python 单文件标准库任务、内联制品、固定 pytest 测试和同步调用；不在该范围内的能力以实际能力声明和阻塞结果为准。
+默认 v2 诊断复用已有规则提取器，模型与检索调用均为零。0.4.0 可显式配置 `diagnosis_backend="anthropic"`，通过官方 SDK 对已有公开证据生成根因假设和建议，并记录实际用量；安装配置及验证边界见 [Claude 接入说明](docs/claude_sdk_integration.md)。当前接入支持 Python 单文件标准库任务、内联制品、固定 pytest/unittest 测试和同步调用；实际支持范围以能力声明和阻塞结果为准。
+
+2026-12-03 已按 A `ffef492` 增加原生 unittest 对接，支持命令为 `python -m unittest discover -s tests -p test_*.py -v`，保留逐用例事实、零测试拒绝通过和原沙箱边界。原始清单不转换成 pytest；当前版本、验证范围与复现方式见 [交付补充](docs/local_v2_handoff_v0.4.0.md#2026-12-03按-a-ffef492-对接原生-unittest)和 [最新 A 离线联调配置](docs/integration/config.abc-affef.offline.example.json)。A/C 模型仍为测试替身，正式 M1/O 签收待确认。
 
 ## 团队职责
 

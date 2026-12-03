@@ -59,12 +59,14 @@ flowchart TD
 | 传输 | 同进程 LocalTransport；`/api/v2/` 字符串用作逻辑能力标识 |
 | 主应用运行时 | Python >=3.11；与共同框架及其他模块依赖兼容 |
 | 任务代码范围 | Python 单源码文件、标准库任务、内联文件内容 |
-| 测试运行器 | 独立 Docker 中的 pytest，运行前核对实际版本 |
+| 测试运行器 | 独立 Docker 中的 pytest 或受控 unittest discovery；记录实际驱动、运行环境和逐用例事实 |
 | 调用方式 | 同步调用，能力声明 `supports_async=false`；同一 B 实例内部使用锁串行处理 |
 | 诊断后端 | 默认 `rules`，可显式选择 `anthropic` |
 | 默认载荷上限 | 完整请求规范 JSON 的 UTF-8 字节不超过 2 MiB，可配置为更小值 |
 
 “单源码文件”指 `CodeArtifact.files` 当前只接受一份源码。测试文件和 `BuildManifest.supporting_files` 按各自清单交接，不因此被限制为整个工作区只能有一个文件。
+
+2026-12-03 新增原生 unittest 执行及受控采集器，允许命令固定为 `python -m unittest discover -s tests -p test_*.py -v`；其他参数或 Shell 命令明确拒绝。`capabilities().extensions.srp_b` 提供 `supported_test_frameworks` 与 `unittest_command`。执行方式记录在 `ExecutionResult.extensions.srp_b.execution_driver`。A 自生成公开测试经首次登记后同样冻结；O 自动采纳 A 测试的正式政策仍由 O 确认。实际验证和发布绑定见 [当前交付补充](local_v2_handoff_v0.4.0.md)。
 
 三项公开业务能力如下：
 

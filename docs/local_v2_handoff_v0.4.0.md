@@ -87,3 +87,81 @@ Python 需 3.11+，使用同时具备 B 与框架依赖及 `openai` SDK 的环�
 每次执行使用独立的 `python_service/.interop/abc-integration/<UTC时间戳>/`，保留版本、无密钥配置、模型请求/响应与真实用量、O 原件及检查结果，不覆盖旧记录。模型调用最多 4 次、修复最多 2 次，保留 O 的调用授权、总预算和 B 沙箱限制；未知结果不自动重试。正常退出码 0 表示本配置的混合接口检查通过，不代表 M1 正式接收。
 
 目前仍缺 A 真实生成/修复、C 真实知识检索和目标 tokenizer、真实合格证据进入 A、规定任务集和其他必要分支，以及生产组/消费组与 O 的正式接收确认。
+
+## 2026-11-22：A 新适配器复核与 B 联调边界适配
+
+本次 A 固定为 `831b51f2690496d3ae1a3d04251ab28c12ab61cf`，C 仍为 `0d441d70c4223884aa300e72294a02761886cf36`；B 核心与 `23b9f0c23bd41824b79b3637fb09e311efe88a6d` 一致，本轮仅调整 B 联调工具、配置及测试。A/C 源码、B 核心、公共 Schema 和 Docker 安全政策未修改。
+
+### 复核发现与适配方式
+
+1. A 的公开 `call()` 已支持把 runner 结果映射成生成/修复信封。自带 `tests/test_reliable_a_envelope.py` 在本机 Windows 正常权限下为 **9 通过、3 失败**。失败落在固定测试字节比较；实际检查到测试夹具被文本写入转换为 CRLF，A 严格字节守卫将其拒绝。最初受限进程的临时目录权限错误另计，不算代码测试结果。A 的真实 SDK 固定测试写入仍需生产方核对 Windows 换行处理。
+2. A 新生成信封固定声明 `python -m unittest`，B 当前只支持受控 pytest 目标。保留原始交接运行时，O 最终为 `human_review / NON_CODE_FAILURE_REQUIRES_REVIEW`，B 返回未执行事实，实际目标执行数 0。
+3. B 新增的是**显式测试适配器**：用 A 的公开 `create_module(runner=...)` 注入确定性加法夹具，实际经过 A 新信封代码；夹具按 UTF-8 原字节写入固定测试，不执行目标源码。可选映射仅在 O 登记基线前把上述已知命令转换为 `python -m pytest tests`，分配新的 manifest_id；A 原始响应保存在私有 `a-review/original-a-responses.jsonl`，原 manifest 同时留在 `extensions.b_review`。测试与代码对象不改写，修复继承 O 登记的派生清单。其他命令不自动映射，B 核心对不支持命令的拒绝保持。
+4. C 使用提交的 decide/retrieve/assess 逻辑，只替换模型判断为离线测试响应；检索仍为明确 Mock。该配置不取密钥、不联网。O 账本中的 2 次模型调用、450 tokens 是模拟计量，**实际外部模型调用为 0**。
+
+这验证的是 B 维护的联调边界和新 A 交接代码；原始 A 直接接入仍受命令差异限制。A 模型生成/修复和证据判断为测试替身，不计为真实算法效果。
+
+### 实际结果与复现
+
+适配后一个固定合成任务终态为 `accepted`、`mock=true`：8 项业务能力均有调用，11 项交接检查通过。B 实际执行 3 次，公开测试首次失败、修复后通过、隐藏验收通过；原始失败传给 C/A，诊断未重跑，固定测试与父版本守卫通过。受控的合格 Mock 证据经过 C 封装后进入 A 修复请求，不能据此声称真实合格证据路径通过。容器已清理。
+
+B 联调工具测试为 **11 项通过**，覆盖旧提供方适配、原始信封保留、测试字节保持、已知命令映射边界和离线模式不取密钥。没有改动 A 测试或为其改写断言，也没有执行全量回归。
+
+使用新增 [A831 离线复核配置](integration/config.abc-a831.offline.example.json)，默认 A 位于相邻的 `framework-a-review` checkout。旧 DeepSeek 配置原样保留；以下命令从 B 仓库根目录执行：
+
+```powershell
+# 只检查本地输入。
+python -B python_service/scripts/run_abc_integration.py --config docs/integration/config.abc-a831.offline.example.json
+
+# 复现原始交接；预期退出码 1，并保留政策拒绝及未覆盖分支。
+python -B python_service/scripts/run_abc_integration.py --config docs/integration/config.abc-a831.offline.example.json --run --raw-a-handoff
+
+# 显式适配后的混合联调；会执行真实 Docker，不调用外部模型。
+python -B python_service/scripts/run_abc_integration.py --config docs/integration/config.abc-a831.offline.example.json --run
+```
+
+本机私有记录分别为 `python_service/.interop/abc-a831-review/20261122T101555775912Z/`（原始交接）和 `20261122T101614506356Z/`（适配后）。每次复验生成新目录，不覆盖本次记录。临时单元测试目录已清理；运行原件留在忽略目录，不进入 Git。
+
+真实 A 测试尚未执行：本机未安装 Claude Agent SDK，A 能力仍带 Mock 标记且没有真实 context_profiles；SDK 多轮调用与 O 单次授权的兼容性仍需 A/O 确认。真实 C 检索、目标 tokenizer 和全真实 M1 要求仍待补齐。B 侧本次适配未扩大模型授权或放宽任何完整性检查。
+
+## 2026-12-03：按 A ffef492 对接原生 unittest
+
+本次目标版本为 A `ffef49222745f3d12509bc371acfe3b275173b0f`、C `0d441d70c4223884aa300e72294a02761886cf36`。B 在 `23b9f0c` 基础上修改执行层和联调工具，当前为未提交工作区；原 11 月 22 日的清单转换仅用于旧版本复核，不能当作本次原生对接。
+
+### 执行与交接调整
+
+- B 的 `DockerRunner` 新增精确白名单命令 `python -m unittest discover -s tests -p test_*.py -v`，仅授权 `tests/` 下的固定测试。未开放任意参数、Shell 或 `run_tests.sh` 执行；原 pytest 路径保留。
+- 标准库采集器 [unittest_runner.py](../python_service/srp_b/unittest_runner.py) 通过 `python3 -I -c` 仅在受控 Docker 内运行，按 unittest discovery 语义采集成功、失败、异常、跳过、expected failure、unexpected success 和子测试，并生成有界 JUnit 供既有解析器消费。没有把 unittest 转换成 pytest，也不在宿主导入目标代码。
+- A 的原始 `BuildManifest`、公开测试及哈希不改写。实际执行驱动、采集器版本及摘要放在现有 `ExecutionResult.extensions.srp_b.execution_driver`；`ExecutionContext` 字段集合和公共 Schema 不变。原镜像和禁网、只读、非 root、资源/输出限制及容器清理继续生效。
+- `create_a_review_module` 适配 A 新 `RunnerResult` 的父版本、目标尝试、改动文件和证据声明，并显式保留测试替身的 Mock 标记。新配置使用 unittest.TestCase 作为 O 预置测试，原样经过 A 新信封；旧配置继续用于旧版本复现。
+- 单独核对省略 `provided_tests` 的 A 调用：A 包装器产生 `producer=A, kind=public` 的测试制品，B 原样接收并执行；`feedback_only` 诊断复用该次事实。首次登记后改测被拒绝，实际新增执行数为 0。此项由本地测试调用方代行 O，不表示共同 O 已完成自动采纳 A 自生成测试的流程修改。
+
+### 本次验证与限制
+
+针对性回归 57 项通过，定位元数据位置问题后新增专项 1 项通过；A 夹具项另在最新 A 版本下验证通过。首次测试收集缺少框架路径，显式选用已存在的框架后运行；没有安装新依赖或执行全量回归。
+
+新 A 原始信封与真实 B 的混合链终态为 `accepted / mock=true`，8 项业务能力、11 项交接检查通过。B 执行 3 次：首次公开测试失败、修复后通过、隐藏验收通过；没有转换 A 命令或生成新的派生构建清单。原始失败、固定测试、父版本和隐藏视图守卫保持。
+
+真实 Docker 边界另有 5 次目标执行，覆盖混合的成功/失败/错误/跳过/子测试（6 条逐项事实）、零测试（not_run、退出码 5）、超时、旧 pytest 成功及 A 自生成公开测试失败。后续诊断和改测拒绝不再次执行。测试驱动先后复用示例的 run、代码版本及 attempt 标识，均被既有守卫拒绝；修正调用方身份后继续未完成场景，已通过的执行没有重跑。
+
+首次混合运行曾因把采集器元数据放入禁止扩展的 ExecutionContext 而返回错误；已改用 ExecutionResult 的既有扩展字段，专项测试及受影响联调通过。失败原件保留，未改写成成功。本次共 9 次目标执行，含该失败运行的 1 次、最终混合链 3 次和边界 5 次，运行探针不计入目标执行。
+
+**实际外部模型调用为 0。** A 使用确定性 runner，C 模型判断使用离线测试响应、检索仍 Mock；O 账本的 2 次模型/450 tokens 为模拟计量，不能计作真实模型消耗或算法效果。当前支持的源码仍为单文件标准库任务，未扩展多文件源码或弱化依赖限制。
+
+私有原件：`.interop/abc-affef-review/20261203T122846188323Z/`（首次失败）、`.interop/abc-affef-review/20261203T123005381936Z/`（最终混合链）、`.interop/unittest-boundaries-20261203T123139819555Z/verification.json`（执行边界与 A 自生成测试）。路径均位于 `python_service` 下，不提交 Git。
+
+### 复现入口
+
+使用 [新 A 原生 unittest 配置](integration/config.abc-affef.offline.example.json)，A checkout 默认位于相邻 `framework-a-latest`。在 B 仓库根目录运行：
+
+```powershell
+# 本次 B 核心尚未提交，显式登记改动文件的摘要，不能冒充纯净的 23b9f0c。
+python -B python_service/scripts/run_abc_integration.py --config docs/integration/config.abc-affef.offline.example.json --allow-b-working-tree
+
+# 真实 Docker 混合联调，A/C 推理离线，无需密钥。
+python -B python_service/scripts/run_abc_integration.py --config docs/integration/config.abc-affef.offline.example.json --allow-b-working-tree --run
+```
+
+默认仍要求 B 运行源码匹配配置的固定版本。`--allow-b-working-tree` 仅允许 B 的本次变更，记录改动运行文件内容摘要；不放宽 A/C 版本核对。正式发布后应选择发布的 B revision，再按固定版本运行。O 的自生成测试登记政策、真实 A/C 全链和正式签收仍需对应负责人确认。
+
+发布准备补充：实际 [默认能力声明](contracts/v2/capabilities_unittest_20261203.json)列出 pytest/unittest 及精确 unittest 命令，旧快照保持原样。新增能力字段专项测试通过；在临时隔离构建环境生成 wheel，核对采集器原字节入包、安装到独立目标目录后从 wheel 安装内容加载 B 工厂和能力声明，结果通过。复用现有运行依赖，未声称完成全新依赖环境安装；临时构建/安装及能力发现状态目录均已清理，没有新增模型或 Docker 执行。
