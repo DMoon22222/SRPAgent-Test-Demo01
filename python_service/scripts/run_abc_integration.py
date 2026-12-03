@@ -1,4 +1,4 @@
-"""Reproduce the submitted A/C factories with real B and a DeepSeek C adapter."""
+"""Run submitted A/C factories with real B and offline or DeepSeek C judgments."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = ROOT / "docs/integration/config.abc-mixed.deepseek.example.json"
+DEFAULT_CONFIG = ROOT / "docs/integration/config.abc-affef.offline.example.json"
 RUNTIME_PATHS = {
     "A": ["modules/a"],
     "B": ["python_service/srp_b", "python_service/app/analyzer", "docker/b-local"],

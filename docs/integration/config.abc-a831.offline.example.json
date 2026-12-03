@@ -6,14 +6,16 @@
     },
     "B": {
       "path": ".",
-      "revision": "23b9f0c23bd41824b79b3637fb09e311efe88a6d"
+      "revision": "b75f342d066cc81f29777314458f1d888605200b"
     },
     "C": {
       "path": "../framework-c",
       "revision": "0d441d70c4223884aa300e72294a02761886cf36"
     }
   },
-  "a_review": {"pytest_compat": true},
+  "a_review": {
+    "pytest_compat": true
+  },
   "c_model_mode": "offline",
   "provider": {
     "base_url": "https://api.deepseek.com",

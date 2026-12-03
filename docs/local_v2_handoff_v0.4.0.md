@@ -165,3 +165,18 @@ python -B python_service/scripts/run_abc_integration.py --config docs/integratio
 默认仍要求 B 运行源码匹配配置的固定版本。`--allow-b-working-tree` 仅允许 B 的本次变更，记录改动运行文件内容摘要；不放宽 A/C 版本核对。正式发布后应选择发布的 B revision，再按固定版本运行。O 的自生成测试登记政策、真实 A/C 全链和正式签收仍需对应负责人确认。
 
 发布准备补充：实际 [默认能力声明](contracts/v2/capabilities_unittest_20261203.json)列出 pytest/unittest 及精确 unittest 命令，旧快照保持原样。新增能力字段专项测试通过；在临时隔离构建环境生成 wheel，核对采集器原字节入包、安装到独立目标目录后从 wheel 安装内容加载 B 工厂和能力声明，结果通过。复用现有运行依赖，未声称完成全新依赖环境安装；临时构建/安装及能力发现状态目录均已清理，没有新增模型或 Docker 执行。
+
+### 2026-12-03 发布绑定
+
+本轮 B 实现固定为 [`b75f342d066cc81f29777314458f1d888605200b`](https://github.com/DMoon22222/SRPAgent-Test-Demo01/commit/b75f342d066cc81f29777314458f1d888605200b)，版本仍为 `srp-b-local 0.4.0`，包含上文 A831 复核与原生 unittest 对接。后续配置/文档提交不改变此固定运行源码。最新 A 和 A831 两份复核配置中的 B revision 绑定该实现；入口默认选择最新 A 的离线配置。
+
+以上“未提交”和 `--allow-b-working-tree` 描述保留验证发生时的状态。原始记录中的运行工作区及内容摘要不回写成发布时状态；发布准备仅补充能力发现、说明与安装包检查，没有为新增通过数字重跑 Docker 或模型。
+
+接收方按实际目录调整 sources 路径，在匹配固定源码的 checkout 中可直接执行：
+
+```powershell
+python -B python_service/scripts/run_abc_integration.py
+python -B python_service/scripts/run_abc_integration.py --run
+```
+
+默认只检查；`--run` 使用本轮离线 A/C 夹具及真实 B Docker，不需要模型密钥。原 DeepSeek 配置为 11 月 7 日固定版本复现材料，继续保留，需选择其对应源码。正式 O 接收、A 自生成测试的 O 登记流程及全真实 M1 均不因发布改为已完成。
