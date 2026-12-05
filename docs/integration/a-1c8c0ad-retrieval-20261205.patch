@@ -1,0 +1,96 @@
+diff --git a/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py b/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py
+index 7ecdcdbfb7351e698d2ab4de80880d06825d0c9f..fc602bb66277bcbcddf0de8c08dffbf4ae7f5974 100644
+--- a/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py
++++ b/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py
+@@ -69,11 +69,13 @@ def main() -> int:
+         f"entry: {stack.entry}\n"
+         f"test_framework: {stack.test_framework}\n",
+         encoding="utf-8",
++        newline="\n",
+     )
+     run_sh = target / "run_tests.sh"
+     run_sh.write_text(
+         f"#!/usr/bin/env bash\nset -euo pipefail\ncd \"$(dirname \"$0\")\"\n{test_command}\n",
+         encoding="utf-8",
++        newline="\n",
+     )
+     run_sh.chmod(run_sh.stat().st_mode | 0o111)
+ 
+diff --git a/modules/a/reliable_a/sdk/public_runner.py b/modules/a/reliable_a/sdk/public_runner.py
+index a99cc4ea9fb9e755cb8f324d3002a82f8a9bb8f2..c61587d5b06ac2954bedb0fea351c0641d82fb1b 100644
+--- a/modules/a/reliable_a/sdk/public_runner.py
++++ b/modules/a/reliable_a/sdk/public_runner.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import ast
+ import asyncio
+ import json
++import os
+ from contextlib import aclosing
+ from dataclasses import replace
+ from pathlib import Path
+@@ -346,7 +347,10 @@ _REPAIR = (
+     "text (null deletes a source file). The runner assigns base_hash and revision from the authorized parent artifact. "
+     "Return evidence_ids for only the evidence you actually used "
+     "and evidence_links as {evidence_id, file, location, purpose} targeting the changed source. "
+-    "Use empty evidence arrays for no-RAG repair."
++    "Use empty evidence arrays for no-RAG repair. B execution identifiers are observations, not C evidence IDs. "
++    "If evidence_bundle is absent or contains no evidence, return evidence_ids=[] and evidence_links=[]. "
++    "Never put an execution_id, diagnosis_id, trace_id or other artifact identifier in those arrays. "
++    "When a bundle is present, cite only evidence_id values from its accepted evidence items."
+ )
+ _REPAIR_RETRY = (
+     "The previous response did not yield a JSON handoff. Produce the complete repair from the "
+@@ -457,7 +461,7 @@ def run_public_sdk(operation, request, config: SDKConfig | None) -> RunnerResult
+         baseline = snapshot_sandbox(root)
+         registered.baseline = baseline
+         result.prompt_version = "a-public-structured-v25" if generates_tests else (
+-            "a-public-structured-v5" if context is None else "a-public-repair-v39"
++            "a-public-structured-v5" if context is None else "a-public-repair-v39-evidence-scope"
+         )
+         if range_tests:
+             result.prompt_version = "a-public-structured-v41-ranges"
+@@ -914,6 +918,8 @@ def _apply_updates(root: Path, updates, registered: RegisteredInput, *, expected
+         target = root / entry["path"]
+         if target.exists():
+             require(target.is_file() and not target.is_symlink(), "SDK file update targets an invalid file")
++            if os.name == "nt":
++                target.chmod(target.stat().st_mode | 0o200)
+             target.unlink()
+         elif update["content"] is None:
+             raise ContractError("SDK attempted to delete a missing file")
+diff --git a/modules/a/tests/test_sdk_alignment.py b/modules/a/tests/test_sdk_alignment.py
+index ba63a8b355c0f1aa14e1bf0b9a4542bac6fd461a..ab7defa8f49177dc51c06ff842ed624459632362 100644
+--- a/modules/a/tests/test_sdk_alignment.py
++++ b/modules/a/tests/test_sdk_alignment.py
+@@ -429,7 +429,7 @@ def test_invalid_authorization_or_context_prevents_sdk_query(monkeypatch, issue)
+     assert not seen
+ 
+ 
+-@pytest.mark.parametrize("issue", ["unaccepted", "bad_link", "bad_attempt", "test_edit", "scope", "modified", "third_party", "truncated", "unknown", "aborted"])
++@pytest.mark.parametrize("issue", ["unaccepted", "execution_as_evidence", "bad_link", "bad_attempt", "test_edit", "scope", "modified", "third_party", "truncated", "unknown", "aborted"])
+ def test_sdk_rejects_inconsistent_output(monkeypatch, issue):
+     request = repair_request(False)
+     context = request["payload"]["repair_context"]
+@@ -439,6 +439,8 @@ def test_sdk_rejects_inconsistent_output(monkeypatch, issue):
+     def mutate(handoff):
+         if issue == "unaccepted":
+             handoff["evidence_ids"] = ["unaccepted"]
++        if issue == "execution_as_evidence":
++            handoff["evidence_ids"] = [context["failure_source"]["execution_result"]["execution_id"]]
+         if issue == "bad_link":
+             handoff["evidence_links"] = [None]
+         if issue == "bad_attempt":
+@@ -459,11 +461,12 @@ def test_sdk_rejects_inconsistent_output(monkeypatch, issue):
+ 
+ def test_sdk_no_rag_repair_uses_empty_evidence(monkeypatch):
+     request = repair_request(False)
+-    fake_sdk(monkeypatch, request, use_evidence=False)
++    seen = fake_sdk(monkeypatch, request, use_evidence=False)
+     result = create_module(use_sdk=True, sdk_config=CONFIG).call(REPAIR, request)["payload"]
+     assert result["status"] == "completed", result
+     assert result["data"]["evidence_ids"] == []
+     assert result["data"]["evidence_links"] == []
++    assert "B execution identifiers are observations, not C evidence IDs" in seen[0][0]
+ 
+ 
+ @pytest.mark.parametrize("turns", [1, 2, 3])

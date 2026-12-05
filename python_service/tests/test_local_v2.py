@@ -151,6 +151,27 @@ def test_execution_and_feedback_diagnosis_preserve_original(module):
     assert module.runner.calls == 1
 
 
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_feedback_diagnosis_preserves_truncated_stream_and_partial_evidence(module, stream):
+    envelope = request(EXECUTE)
+    text = ('Traceback (most recent call last):\n'
+            '  File "/workspace/src/main.py", line 2, in add\n'
+            "NameError: name 'missing' is not defined")
+    module.runner.overrides[stream] = log_stream(text, truncated=True)
+    fact = call(module, EXECUTE, envelope)["data"]
+    original = deepcopy(fact)
+
+    diagnosis = call(module, DIAGNOSE, diagnostic(fact, envelope))
+
+    assert diagnosis["data"]["failure_source"]["execution_result"] == original == fact
+    assert fact[stream]["truncated"] is True
+    parsed = diagnosis["data"]["diagnosis_report"]["extensions"]["srp_b"]["structured_errors"]
+    records = [r for r in parsed["records"] if r["origin"]["pointer"] == "/" + stream]
+    assert records and all(r["input_truncated"] and r["parse_status"] == "partial" for r in records)
+    assert diagnosis["usage"]["execution_calls"] == diagnosis["usage"]["model_calls"] == 0
+    assert module.runner.calls == 1
+
+
 @pytest.mark.parametrize("stdout,stderr,case_message", [
     ("AssertionError: assert -1 == 5", "", "assert -1 == 5"),
     ("", "AssertionError: assert -1 == 5", "assert -1 == 5"),

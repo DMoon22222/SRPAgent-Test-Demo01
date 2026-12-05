@@ -10,6 +10,49 @@ import pytest
 from scripts import run_abc_integration as integration
 
 
+def test_retrieval_live_preflight_rejects_zero_evidence_budget():
+    from scripts import run_abc_retrieval_live as retrieval
+    config = json.loads(retrieval.DEFAULT_CONFIG.read_text(encoding='utf-8'))
+    config['a_sdk']['context_profile']['max_evidence_tokens'] = 0
+    with pytest.raises(ValueError, match='nonzero evidence allowance'):
+        retrieval.preflight(config)
+
+
+@pytest.mark.parametrize('field,value', [('model_calls',4),('tokens',150000),('retrieval_calls',1)])
+def test_retrieval_live_preflight_rejects_insufficient_ledger_before_calls(field, value):
+    from scripts import run_abc_retrieval_live as retrieval
+    config = json.loads(retrieval.DEFAULT_CONFIG.read_text(encoding='utf-8'))
+    config['runtime']['budget_limits'][field] = value
+    with pytest.raises(ValueError, match='retrieval reservation'):
+        retrieval.preflight(config)
+
+
+def test_retrieval_live_c_factory_uses_target_tokenizer_and_public_entry(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+    from scripts import run_abc_retrieval_live as retrieval
+    seen = {}
+    class Tokenizer:
+        @staticmethod
+        def from_file(path):
+            seen['path'] = path
+            return SimpleNamespace(encode=lambda text, add_special_tokens: SimpleNamespace(ids=[1, 2, 3]))
+    tokens = ModuleType('tokenizers'); tokens.Tokenizer = Tokenizer
+    adapter = ModuleType('my_c.adapter')
+    def create_module(**options):
+        seen.update(options)
+        return 'public-factory-result'
+    adapter.create_module = create_module
+    monkeypatch.setitem(sys.modules, 'tokenizers', tokens)
+    monkeypatch.setitem(sys.modules, 'my_c.adapter', adapter)
+    result = retrieval.create_real_c_module({'path': 'public.html'}, str(tmp_path/'index.sqlite'),
+                                           {'path': 'tokenizer.json', 'tokenizer_id': 'actual-target'})
+    assert result == 'public-factory-result'
+    assert seen['retrieval_config']['tokenizer_id'] == 'actual-target'
+    assert seen['retrieval_config']['token_counter']('public snippet') == 3
+    assert 'public_code' not in seen['retrieval_config'] and 'public_tests' not in seen['retrieval_config']
+
+
 def test_scoped_runtime_environment_preserves_inherited_git_configuration(monkeypatch):
     import os
     from scripts.run_ab_live_no_rag import scoped_environment
@@ -440,3 +483,41 @@ def test_empty_generation_group_never_submits_a_model_request(monkeypatch):
     record = {"generation_calls": []}
     assert generate([], record, lambda: None) == {}
     assert record["generation_calls"] == []
+
+
+def test_acceptance_reference_literals_keep_tuple_and_list_distinct():
+    from scripts.run_abc_batch_acceptance import decode_outputs
+
+    values = decode_outputs("REFERENCE_OUTPUTS:[(1, 2), [1, 2], {'a': 3}]\n", 3)
+    assert type(values[0]) is tuple and type(values[1]) is list
+    with pytest.raises(ValueError, match="count"):
+        decode_outputs("REFERENCE_OUTPUTS:[1]\n", 2)
+    with pytest.raises((ValueError, SyntaxError)):
+        decode_outputs("REFERENCE_OUTPUTS:__import__('os').getcwd()\n", 1)
+
+
+@pytest.mark.parametrize("mutation", ["reservation", "unknown", "pending_a", "failed_c"])
+def test_acceptance_batch_never_continues_after_unsettled_call(mutation):
+    from scripts.run_abc_batch_acceptance import reconciled
+
+    record = {"status": "finished", "run_summary": {"unknown_usage_ids": [], "budget": {"reserved": {"tokens": 0}}},
+              "a_sdk_queries": [{"status": "completed"}], "c_model_calls": [{"status": "completed"}]}
+    assert reconciled(record)
+    if mutation == "reservation":
+        record["run_summary"]["budget"]["reserved"]["tokens"] = 1
+    elif mutation == "unknown":
+        record["run_summary"]["unknown_usage_ids"] = ["usage-unknown"]
+    elif mutation == "pending_a":
+        record["a_sdk_queries"][0]["status"] = "submitted"
+    else:
+        record["c_model_calls"][0]["status"] = "failed"
+    assert not reconciled(record)
+
+
+def test_acceptance_timeout_agreement_uses_execution_status():
+    from scripts.run_abc_batch_acceptance import execution_agrees
+
+    fact = {"truth": "timeout", "b_call_status": "completed", "b_test_outcome": "unknown", "b_execution_status": "timeout"}
+    assert execution_agrees(fact)
+    fact["b_execution_status"] = "infrastructure_error"
+    assert not execution_agrees(fact)

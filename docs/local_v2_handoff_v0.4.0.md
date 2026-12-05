@@ -365,3 +365,85 @@ B 交付携带两个小型评审补丁，不替 A 组修改远端分支或确认
 两份补丁均已在临时目录从固定基线应用并核对全部 3 个文件哈希，没有重跑模型实验。应在该基线的干净 A checkout 中先执行 `git apply --check <补丁路径>`，再执行 `git apply <补丁路径>`；保持项目原有 LF 属性。初批复现需使用计划记录的初批 A 摘要，不能混用最终配置。实验期间的环境恢复与元数据修正均按阶段保留原始摘要；当前批量工具不是覆盖历史批次的命令。
 
 数据集原文、参考实现、隐藏测试、模型请求/响应、私有运行状态和密钥均不随 Git 发布。工具读取固定的私有材料；复现者需按清单取得获授权数据及对应版本，已有运行不得覆盖。规范仓库保存计划、清单和脱敏结果；原始运行在本地忽略目录保留。
+
+## 2026-12-05：原 A 工作区升级与新 C 真实检索链路（本地未发布）
+
+按用户要求，原 `F:/srpTest/framework-a-latest` 已从 ffef492 更新为远端 A `1c8c0ad15bb8b42a62ab2c6dc8cb6865fb8704df`；旧本地改动先与已发布 B ed3dca8 的补丁逐文件核对，再反向移除并切换，不丢弃其他用户变更。旧补丁与历史原件保留。C 的原远端分支仍为 0d441d7，本轮从新版 A 取得已合入的 C 检索代码；A/C/O 均使用该工作区固定版本，B 核心不变。
+
+B 新增 [真实检索配置](integration/config.abc-retrieval.live.example.json)和[运行入口](../python_service/scripts/run_abc_retrieval_live.py)。使用原生 O/LocalTransport、真实 A SDK 和 B Docker；C 通过公开工厂启用 SQLite FTS5/BM25，decide/assess 保留原实现，经官方 DeepSeek 兼容接口调用真实模型。没有将编排搬进 B，也没有改公共 Schema、B 核心或 C/O 守卫。
+
+### 环境与必要适配
+
+- 既有虚拟环境新增 `lxml==6.2.1`，`pip check` 通过。B 镜像仍固定原 image ID，实际 Python 3.11.5；未在沙箱安装依赖。
+- 索引仅使用官方 Python 3.11.5 Expressions HTML，下载源为 `https://docs.python.org/release/3.11.5/reference/expressions.html`，SHA-256 为 `b0e3f362512c637d86bdc411690ddd2def6637d4cd0fbad41cc6241198e1139f`。索引不含参考解答、任务测试或隐藏反馈。按现有真实 DeepSeek tokenizer 计量，证据额度 4096。
+- 新版 A 保留原单入口交付、修复上下文去重及质量门禁。仅移植 Windows 辅助文件 LF、已授权源码只读替换兼容，以及已实际再次复现的“B 执行/诊断 ID 不能作为 C evidence_id”说明，修复提示标为 `a-public-repair-v39-evidence-scope`。
+- [新版 A 评审补丁](integration/a-1c8c0ad-retrieval-20261205.patch)仅适用于 A 1c8c0ad；已临时应用并核对当前三个文件摘要。旧 ffef492 补丁不直接叠加。A 本地补丁仍待生产组评审。
+- 原总预算 4 次模型/150000 tokens 不足以满足现有 O 的检索预约（检索调用预留最多 4 次模型和 163840 tokens，实际本地检索为 0 模型）。改为调用前登记总预算 6 次模型/250000 tokens，每次 A 仍一轮，C decide/assess 合计最多两次；未改 O 默认授权、结算或证据质量规则。调用前预检现已拒绝这类不足配置。
+
+### 三次实际尝试
+
+| 阶段 | 来源与结果 | 模型调用 / tokens | B 执行 / 检索 |
+| --- | --- | --- | --- |
+| 原预算 natural-rounding | HumanEval/103 真实 A 自然生成失败；B 诊断、C 决策后因检索预约不足停止，budget_exhausted / mock=false | 2 / 2979 | 1 / 0 |
+| 调整预算 natural-rounding | 八项能力均调用；实际检索命中字面量说明，C 正确拒绝并 keep_no_rag；A 引用了 B 执行/诊断 ID，被原守卫阻止，human_review / mock=false | 4 / 18005 | 1 / 1 |
+| 证据范围说明修正后 controlled-add | 明确的初始减法缺陷→B 失败/诊断→C 真实检索与评估→A 真实修复并引用证据→B 公开复测与隐藏验收，accepted / mock=true | 3 / 10485 | 3 / 1 |
+
+成功链中 C 从真实索引得到加法运算官方说明，接受一条证据并原样交给 A；A 的 evidence_ids 与 evidence_links 引用同一条目。全部八项能力、原始失败交接、固定公开测试、父子版本、诊断不再执行及隐藏视图检查通过。初始缺陷来自明确标记的受控夹具，不是真实 A 自然生成；真实模型发生在 C 决策/评估和 A 修复，不能去掉 mock 标志。
+
+合计 9 次真实模型调用、31469 tokens（A 4 次、C 5 次），B 目标执行 5 次，真实检索 2 次，检索模型与诊断再执行均为 0。三次记录均保留，未知用量 0，无推理自动重试。自然舍入任务仍未证明成功的全真实证据修复；检索相关性与 A 证据 ID 遵循仍有实际失败证据。本次不等于 M1 签收、通用知识覆盖或 RAG 收益。
+
+原 A/C/B 工厂与适配相关离线检查 30 项通过，证据范围相关 12 项通过，后续预算与独立导入检查 4 项通过（组间有重叠）。未重复全量回归或已通过的目标执行。规范仓库 `experiments/abc-retrieval-20261205/` 保存计划、知识清单、阶段冻结及脱敏分析；实际查询可能包含题目原文，公开记录只保留查询哈希，全文和模型/隐藏原件在 B 私有忽略目录 `.interop/abc-retrieval-20261205/`。
+
+默认运行 `python_service/.venv/Scripts/python.exe -B python_service/scripts/run_abc_retrieval_live.py` 只预检；`--prepare` 只准备已固定的知识索引，`--run --scenario ...` 才调用真实模型与沙箱。已有实验目录拒绝覆盖；当前工具包含事后新增的调用前预算门禁，原运行摘要保留实际执行时工具摘要，后续运行须另登记对应版本，不能覆盖或重写原记录。原 no_rag 配置继续绑定旧 A 历史基线，不混用新工作区。新改动未提交或推送。
+
+## 2026-12-05：50 题真实 C 批量验收（本地未发布）
+
+按用户确认，A `1c8c0ad` 中的 C 作为本轮真实 C；不再使用旧 C 检出。新增[批量入口](../python_service/scripts/run_abc_batch_acceptance.py)，复用原真实检索运行器、A/B/C 公开工厂及原生 O。B 核心和公共契约未改。
+
+固定种子 2026120502，从满足预先静态边界的 109 个 HumanEval+ 未使用任务中抽取 40 题真实生成；另从先前 B-only 题集中抽取 10 个 QuixBugs 原始缺陷，初始代码明确标注为数据集输入，仅修复使用真实 A。两组分别统计。新批次不强加模型错误、不根据结果换题，不代表官方 benchmark 成绩或未见评测。
+
+50 题参考实现全部经独立 Docker 核对，固定 654 条公开、350 条隐藏断言。HumanEval+ 保留全部 base 输入与 8 个公开补充输入，另 8 个补充输入用于最终验收；Python 字面量保留 tuple/list 区别。QuixBugs 保留原比较及必要的生成器/tuple 转换，按唯一输入奇偶划分公开/隐藏，保留上游默认慢例排除。该修复组曾有公开测试暴露，不能称为盲测。
+
+每题最多一次修复，always_rag 在真实公开失败后触发；首轮通过不强行调用 C。总量上限为 200 次模型、200 万 tokens、450 次目标执行（含参考和独立核对）。用量未知或预约未结算时暂停批次，不重试同一调用；恢复仅跳过已保存的完成记录。完整原件在私有 `.interop/abc-batch50-20261205/`，规范仓库 `experiments/abc-batch50-20261205/` 只保存计划、哈希清单、版本冻结和脱敏结果。
+
+在 B 仓库根目录使用既有虚拟环境执行：
+
+```powershell
+python_service/.venv/Scripts/python.exe -B python_service/scripts/run_abc_batch_acceptance.py select
+python_service/.venv/Scripts/python.exe -B python_service/scripts/run_abc_batch_acceptance.py prepare --execute
+python_service/.venv/Scripts/python.exe -B python_service/scripts/run_abc_batch_acceptance.py run --execute
+python_service/.venv/Scripts/python.exe -B python_service/scripts/run_abc_batch_acceptance.py analyze --execute
+```
+
+`select` 只查看选择；`prepare` 执行参考代码，不调用模型，已有 bundle 拒绝覆盖；`run` 调用真实模型和 B；`analyze` 对实际 B 输入做独立沙箱核对，缓存已经核对的相同源码/测试，不再调用模型。准备依赖此前已下载的固定许可数据和官方文档，原始数据不随 Git 交付。实际结果以对应 analysis.json 为准；不存在生产组/O 签收时不声明正式 M1 完成。
+
+实际 50/50 均运行，终态 accepted 42、human_review 6、stopped 2。自然生成 34/40（85%）通过，均首轮通过；3 题公开失败请求修复，仍未获得成功的自然错误修复。上游缺陷 8/10（80%）完成真实修复及隐藏验收；其初始代码来自数据集，保留 mock=true，C 和修复模型是真实实现。
+
+B 99 次执行接受独立 Docker 复核：98 次获得可靠真值且全部一致，1 次 QuixBugs/find_in_sorted 原始失败的裁判输出超限。13 次已有反馈诊断不新增目标执行；其中 12 次有可靠真值，分类 12/12 正确，另 1 次未纳入正确率分母，未知项仍保留。不能称为 13/13 或全数据 100% 准确；此处为默认规则诊断，不是增强模型诊断对照。
+
+C 从同一实际索引检索并评估 13 次：12 次拒绝后 keep_no_rag，1 次为 QuixBugs/flatten 接受 yield 文档证据，A 实际引用后修复通过。八项能力均实际调用；隐藏内容泄漏、模块错误和未知模型用量均为 0。HumanEval/132 形成自然全真实链并在修复后仍失败，按次数上限停止；尚无自然错误成功修复，更不能据此宣称检索收益。
+
+8 个未通过任务分为：A 生成阶段尝试添加/替换测试文件被拒绝 3 题（28、64、99）；完整修复输入超过授权预算 2 题（10、81）；修复后仍错 2 题（HumanEval/132、QuixBugs/powerset）；next_palindrome 返回与父源码逐字节相同却声明 modified_files，被原守卫拒绝。没有为通过率扩大预算、放宽文件保护或改测试。
+
+实际模型 77 次/276923 tokens：A 51 次/239744，C 26 次/37179，与 O 账本一致；B 99 次执行、独立核对 99 次、参考准备 90 次，合计 288 次目标执行。批量工具相关离线检查 10 项、后续新增超时统计检查 1 项通过；首次受限环境的临时目录权限错误保留为环境失败，正常权限下完成必要检查。未运行全量回归。规范仓库 analysis.json 同时附原件摘要、阻塞元数据及 C 命中来源，查询原文、参考解答、固定测试和模型原件保持私有。当前批次不补齐固定 no_rag 路由、静态错误、未知/迟到/截断或幂等注入的全部新版本证据，也不代替 A/C/O 正式签收。未提交、未推送。
+
+### 后续 B 职责边界补查与 M1 条款校正
+
+里程碑要求自然全真实链到明确终态，允许合规失败和停止，没有算法成功率阈值；不把“自然错误修复成功”单独增加为硬门槛。HumanEval/132 的自然真实链停止、flatten 的合格证据修复和 12 次拒绝回退均保留有效范围。上述成功修复缺失仍是 A 的质量改进项，M1 还需核对对应组分支证据和真实接收确认。
+
+旧 P2 使用的 O d3f4674 与当前 A 1c8c0ad 中 O/契约目录无差异。B 自旧 0.3.1 后修改过诊断、持久状态及执行器，因此针对当前 B/O 运行既有边界、隐藏视图和父关系 42 项，全部通过；另在现有 B 测试文件补 stdout/stderr 截断的两项行为检查，原事实/截断标记/partial 解析保留，诊断不重跑，两项通过。总计 44 项，未运行全量测试；执行后端为明确不执行代码的替身，实际模型和目标执行新增均 0。B 业务代码、A/C/O 和公共 Schema 未修改，也没有重跑 50 题。
+
+脱敏来源、选定测试和结果追加于原 analysis.json 的 `b_boundary_followup`；42 项边界的私有合成原件在 `.interop/abc-batch50-20261205/b-boundary-followup/`。旧物理执行证据保持原日期/版本，当前同一 B b75f342 的真实 unittest 边界和 50 题执行记录继续适用。详细 A/C/O 责任及接收事项见[接收核对单补充](integration/receiver_checklist_v0.4.0.md)。本次没有向其他组发消息、代签收、提交或推送。
+
+## 2026-12-05：真实 C 接入、50 题结果及 B 边界检查发布
+
+本次 B 分支提交收录真实 C 接入/批量运行工具、无密钥配置、A 1c8c0ad 评审补丁、相关测试与接收说明；规范仓库 B 交付分支收录两批脱敏实验及 B 当前边界检查。上文“本地未发布”和“未提交/推送”描述实验执行当时状态；本节为后续发布说明，不改写实际实验版本或结果。
+
+- [B 工具及测试分支](https://github.com/DMoon22222/SRPAgent-Test-Demo01/tree/b/local-v2-adapter)。
+- [规范仓库 B 交付分支](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/tree/b/local-v2-handoff)。
+- [真实检索三次尝试](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/blob/b/local-v2-handoff/experiments/abc-retrieval-20261205/analysis.json)。
+- [50 题及 44 项边界逐例结果](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/blob/b/local-v2-handoff/experiments/abc-batch50-20261205/analysis.json)。
+
+实际实验采用 B ed3dca8、运行核心 b75f342；工具本身以记录的文件摘要锁定。发布提交新增工具/测试/材料，未修改 B 运行核心、A/C/O 或公共 Schema。固定配置仍保留执行时版本，不能为了绑定新发布提交而重写冻结配置或原件。三次检索实验和 50 题结果均保留全部失败；42/50 accepted、98/98 有真值执行一致/1 裁判未知、12/12 有真值分类正确/1 真值未知。44 项 B/O 后续检查使用明确标记的执行替身，新增真实模型和目标执行均为 0。
+
+本次发布不含数据集原文、参考解答、隐藏测试、模型请求/响应、索引数据库、环境凭据及运行原件。A 补丁作为评审材料交付，没有推送到 A 分支；不修改其他组的代码和签收状态，不合并 main，不将发布视为正式 M1 完成。此前已通过的模型/Docker 和边界测试不因发布而重复执行。

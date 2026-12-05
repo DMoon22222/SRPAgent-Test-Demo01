@@ -37,6 +37,12 @@
 
 本次真实联调工具、A 分阶段评审补丁和四批脱敏实验结果的 GitHub 入口统一见[12 月 5 日 B 分支交付](docs/local_v2_handoff_v0.4.0.md#2026-12-05-b-分支交付真实联调工具补丁与实验结果)。各历史实验的版本、失败和真实/Mock 范围保留。
 
+新版 A `1c8c0ad` 携带 C 真实检索的本地适配已完成：受控初始缺陷经 B 诊断、C 真检索/评估、A 真修复与 B 隐藏验收通过；自然舍入任务仍受阻。使用 [真实检索入口](python_service/scripts/run_abc_retrieval_live.py)及[新配置](docs/integration/config.abc-retrieval.live.example.json)，旧 no_rag 配置保留原版本。来源、预算修正和真实/受控范围见[交付记录](docs/local_v2_handoff_v0.4.0.md)。对应工具及评审补丁随本分支收录，实验实际版本保持原记录。
+
+后续完成[50 题批量验收](python_service/scripts/run_abc_batch_acceptance.py)：40 题真实生成通过 34 题，10 题上游缺陷真实修复通过 8 题，合计 42/50。B 执行与独立裁判在 98 个有真值样本上一致，另 1 个裁判超限；错误分类 12/12 正确，另 1 个真值未知。C 真实检索/评估 13 次，flatten 合格证据修复通过。自然错误成功修复仍未证明，未作 M1 签收；结果及限制见[交付记录](docs/local_v2_handoff_v0.4.0.md)。脱敏实验材料同步至规范仓库的 b/local-v2-handoff 分支，原始模型记录和隐藏材料保持私有。
+
+随后按 B 职责补查当前 B/O 边界 42 项，并新增 stdout/stderr 截断事实保留检查 2 项，均通过；执行后端明确为不运行目标代码的测试替身，未新增模型/目标执行。跨组待办及实际签收范围见[接收核对单](docs/integration/receiver_checklist_v0.4.0.md)。
+
 ## 团队职责
 
 | 组别 | 职责 |
