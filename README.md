@@ -29,6 +29,14 @@
 
 2026-12-03 已按 A `ffef492` 增加原生 unittest 对接，支持命令为 `python -m unittest discover -s tests -p test_*.py -v`，保留逐用例事实、零测试拒绝通过和原沙箱边界。原始清单不转换成 pytest；当前版本、验证范围与复现方式见 [交付补充](docs/local_v2_handoff_v0.4.0.md#2026-12-03按-a-ffef492-对接原生-unittest)和 [最新 A 离线联调配置](docs/integration/config.abc-affef.offline.example.json)。A/C 模型仍为测试替身，正式 M1/O 签收待确认。
 
+2026-12-05 本地已接通真实 A SDK＋B Docker：自然生成链通过；另以明确注入的错误父代码验证真实 C 无检索决策、A 真实修复和 B 复测/隐藏验收通过。两条链分开记录，C 真实检索和自然失败修复链未覆盖。使用 [真实 no_rag 配置](docs/integration/config.ab-live.no-rag.example.json)与[运行入口](python_service/scripts/run_ab_live_no_rag.py)，默认只检查，`--run` 会调用 DeepSeek 和 Docker。环境、A 的两处 Windows 本地兼容补丁及运行原件见[交付文档](docs/local_v2_handoff_v0.4.0.md)。本次内容尚未提交或推送。
+
+同日后续已准备 12 道开发任务（HumanEval+ 6、QuixBugs 4、自建标准库 API 2），参考判定器和固定测试经真实 B 核对。预登记的 3 道新任务真实冒烟均受阻：两道 A 文件更新越界被拒，一道缺陷超时后收集信息停止；没有把旧加法成功写成新任务成功。数据、许可、受保护测试与原件留在 `.interop/dataset-pilot-20261205/`；来源索引在共同仓库 `experiments/b-dataset-pilot-20261205/`。适配入口为 [dataset_pilot.py](python_service/scripts/dataset_pilot.py)，范围与限制追加在[交付说明](docs/local_v2_handoff_v0.4.0.md)。尚未接入 C 真实检索，未提交/推送。
+
+同日进一步完成 A+B 多题真实联调：8 道真实 A 生成交接全部完成，7 道通过公开/隐藏验收；3 道上游缺陷的真实修复在包含一次证据字段修正复核后均通过。自然舍入错误修复仍失败，未改测试或增加修复轮数。入口为 [run_ab_multitask.py](python_service/scripts/run_ab_multitask.py)，固定测试提示、环境恢复和证据 ID 范围修正及完整限制见[交付说明](docs/local_v2_handoff_v0.4.0.md)。本地修改未提交/推送。
+
+本次真实联调工具、A 分阶段评审补丁和四批脱敏实验结果的 GitHub 入口统一见[12 月 5 日 B 分支交付](docs/local_v2_handoff_v0.4.0.md#2026-12-05-b-分支交付真实联调工具补丁与实验结果)。各历史实验的版本、失败和真实/Mock 范围保留。
+
 ## 团队职责
 
 | 组别 | 职责 |

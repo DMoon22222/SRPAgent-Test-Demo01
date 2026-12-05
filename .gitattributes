@@ -52,3 +52,6 @@ docs/resource_monitoring_design.md -text
 evals/dataset/annotation_guide.md -text
 evals/dataset/data_sources_phase1.md -text
 python_service/tests/test_phase1*.py text eol=lf
+
+# Preserve unified-diff bytes and their required space-only context lines.
+docs/integration/*.patch -text -whitespace

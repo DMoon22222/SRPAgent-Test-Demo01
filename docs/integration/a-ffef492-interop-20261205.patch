@@ -1,0 +1,130 @@
+diff --git a/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py b/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py
+index 7ecdcdbfb7351e698d2ab4de80880d06825d0c9f..fc602bb66277bcbcddf0de8c08dffbf4ae7f5974 100644
+--- a/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py
++++ b/modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py
+@@ -69,11 +69,13 @@ def main() -> int:
+         f"entry: {stack.entry}\n"
+         f"test_framework: {stack.test_framework}\n",
+         encoding="utf-8",
++        newline="\n",
+     )
+     run_sh = target / "run_tests.sh"
+     run_sh.write_text(
+         f"#!/usr/bin/env bash\nset -euo pipefail\ncd \"$(dirname \"$0\")\"\n{test_command}\n",
+         encoding="utf-8",
++        newline="\n",
+     )
+     run_sh.chmod(run_sh.stat().st_mode | 0o111)
+ 
+diff --git a/modules/a/reliable_a/sdk/public_runner.py b/modules/a/reliable_a/sdk/public_runner.py
+index d53492c89931cbfc0454c8b8797740c75daa6d52..92fb622d63ac9fc5033171da969d7972472d97dd 100644
+--- a/modules/a/reliable_a/sdk/public_runner.py
++++ b/modules/a/reliable_a/sdk/public_runner.py
+@@ -5,6 +5,7 @@ from __future__ import annotations
+ import ast
+ import asyncio
+ import json
++import os
+ from contextlib import aclosing
+ from dataclasses import replace
+ from pathlib import Path
+@@ -46,6 +47,14 @@ _GENERATE = (
+     "Return status CODEGEN_COMPLETE, summary_points, and file_updates as {path, content} objects "
+     "with complete UTF-8 text. Include the task entry point."
+ )
++_GENERATE_FIXED = (
++    "Generate complete source under src/ for the supplied task. The provided_tests are already "
++    "installed and fixed. Never include a fixed test in file_updates, even unchanged. "
++    "Return file_updates only for authorized source paths under src/; respect any exact file list "
++    "in TaskSpec and do not add tests, build files or scaffolding. Do not run the tests. "
++    "Return status CODEGEN_COMPLETE, summary_points, and file_updates as {path, content} objects "
++    "with complete UTF-8 text. Include the task entry point."
++)
+ _EXACT_FILES = " If the task requests an exact list of files, return exactly those files, without extra package markers or scaffolding."
+ _IMPLEMENTATION_RULES = (
+     "Preserve every specified behavior with the simplest readable implementation. Assume inputs "
+@@ -341,7 +350,10 @@ _REPAIR = (
+     "text (null deletes a source file). The runner assigns base_hash and revision from the authorized parent artifact. "
+     "Return evidence_ids for only the evidence you actually used "
+     "and evidence_links as {evidence_id, file, location, purpose} targeting the changed source. "
+-    "Use empty evidence arrays for no-RAG repair."
++    "Use empty evidence arrays for no-RAG repair. B execution identifiers are observations, not C evidence IDs. "
++    "If evidence_bundle is absent or contains no evidence, return evidence_ids=[] and evidence_links=[]. "
++    "Never put an execution_id, diagnosis_id, trace_id or other artifact identifier in those arrays. "
++    "When a bundle is present, cite only evidence_id values from its accepted evidence items."
+ )
+ _REPAIR_RETRY = (
+     "The previous response did not yield a JSON handoff. Produce the complete repair from the "
+@@ -381,7 +393,7 @@ def run_public_sdk(operation, request, config: SDKConfig | None) -> RunnerResult
+         template_tests = generates_tests and matches_template_contract(task)
+         stock_tests = generates_tests and matches_stock_contract(task)
+         use_review = generates_tests and config.review_generated_tests
+-        generate = _GENERATE + (_EXACT_FILES if use_review else "")
++        generate = (_GENERATE if generates_tests else _GENERATE_FIXED) + (_EXACT_FILES if use_review else "")
+         implementation = _IMPLEMENTATION_RULES + (_CHECK_ORDER_AND_UNITS if use_review else "")
+         instructions = _REPAIR if context is not None else f"{generate}\n\n{implementation}"
+         if generates_tests:
+@@ -430,7 +442,7 @@ def run_public_sdk(operation, request, config: SDKConfig | None) -> RunnerResult
+         baseline = snapshot_sandbox(root)
+         registered.baseline = baseline
+         result.prompt_version = "a-public-structured-v25" if generates_tests else (
+-            "a-public-structured-v4" if context is None else "a-public-repair-v35"
++            "a-public-structured-v5-fixed-tests" if context is None else "a-public-repair-v36-evidence-scope"
+         )
+         if range_tests:
+             result.prompt_version = "a-public-structured-v41-ranges"
+@@ -892,6 +904,8 @@ def _apply_updates(root: Path, updates, registered: RegisteredInput) -> None:
+         target = root / entry["path"]
+         if target.exists():
+             require(target.is_file() and not target.is_symlink(), "SDK file update targets an invalid file")
++            if os.name == "nt":
++                target.chmod(target.stat().st_mode | 0o200)
+             target.unlink()
+         elif update["content"] is None:
+             raise ContractError("SDK attempted to delete a missing file")
+diff --git a/modules/a/tests/test_sdk_alignment.py b/modules/a/tests/test_sdk_alignment.py
+index 02ab1f9b160c0e359be1bb41ef7865be956d6ac6..614089882486e871a012f5d12bc4ef05a86ade97 100644
+--- a/modules/a/tests/test_sdk_alignment.py
++++ b/modules/a/tests/test_sdk_alignment.py
+@@ -371,7 +371,7 @@ def test_invalid_authorization_or_context_prevents_sdk_query(monkeypatch, issue)
+     assert not seen
+ 
+ 
+-@pytest.mark.parametrize("issue", ["unaccepted", "bad_link", "bad_attempt", "test_edit", "scope", "modified", "third_party", "truncated", "unknown", "aborted"])
++@pytest.mark.parametrize("issue", ["unaccepted", "execution_as_evidence", "bad_link", "bad_attempt", "test_edit", "scope", "modified", "third_party", "truncated", "unknown", "aborted"])
+ def test_sdk_rejects_inconsistent_output(monkeypatch, issue):
+     request = repair_request(False)
+     context = request["payload"]["repair_context"]
+@@ -381,6 +381,8 @@ def test_sdk_rejects_inconsistent_output(monkeypatch, issue):
+     def mutate(handoff):
+         if issue == "unaccepted":
+             handoff["evidence_ids"] = ["unaccepted"]
++        if issue == "execution_as_evidence":
++            handoff["evidence_ids"] = [context["failure_source"]["execution_result"]["execution_id"]]
+         if issue == "bad_link":
+             handoff["evidence_links"] = [None]
+         if issue == "bad_attempt":
+@@ -401,11 +403,12 @@ def test_sdk_rejects_inconsistent_output(monkeypatch, issue):
+ 
+ def test_sdk_no_rag_repair_uses_empty_evidence(monkeypatch):
+     request = repair_request(False)
+-    fake_sdk(monkeypatch, request, use_evidence=False)
++    seen = fake_sdk(monkeypatch, request, use_evidence=False)
+     result = create_module(use_sdk=True, sdk_config=CONFIG).call(REPAIR, request)["payload"]
+     assert result["status"] == "completed", result
+     assert result["data"]["evidence_ids"] == []
+     assert result["data"]["evidence_links"] == []
++    assert "B execution identifiers are observations, not C evidence IDs" in seen[0][0]
+ 
+ 
+ @pytest.mark.parametrize("turns", [1, 2, 3])
+@@ -739,6 +742,9 @@ def test_public_sdk_returns_fixed_tests_without_tools(monkeypatch):
+     assert outcome["data"]["test_artifact"] == fixed
+     assert "declared input domain" not in seen[0][0]
+     assert "aim for cyclomatic complexity of 8 or less" in seen[0][0]
++    assert "and all public tests under tests/" not in seen[0][0]
++    assert "Never include a fixed test in file_updates, even unchanged" in seen[0][0]
++    assert outcome["data"]["code_artifact"]["generation_provenance"]["prompt_version"] == "a-public-structured-v5-fixed-tests"
+ 
+ 
+ @pytest.mark.parametrize(

@@ -2,11 +2,70 @@
 
 from copy import deepcopy
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from scripts import run_abc_integration as integration
+
+
+def test_scoped_runtime_environment_preserves_inherited_git_configuration(monkeypatch):
+    import os
+    from scripts.run_ab_live_no_rag import scoped_environment
+    monkeypatch.setenv('SRP_SCOPED_EXISTING', 'before')
+    monkeypatch.delenv('SRP_SCOPED_NEW', raising=False)
+    before = {k: v for k, v in os.environ.items() if k.startswith('GIT_CONFIG_')}
+    revision = integration.git(integration.ROOT, 'rev-parse', 'HEAD')
+    with pytest.raises(RuntimeError, match='fixture interruption'):
+        with scoped_environment({'SRP_SCOPED_EXISTING': 'during', 'SRP_SCOPED_NEW': 'temporary'}):
+            assert os.environ['SRP_SCOPED_EXISTING'] == 'during'
+            assert os.environ['SRP_SCOPED_NEW'] == 'temporary'
+            raise RuntimeError('fixture interruption')
+    assert os.environ['SRP_SCOPED_EXISTING'] == 'before' and 'SRP_SCOPED_NEW' not in os.environ
+    assert before == {k: v for k, v in os.environ.items() if k.startswith('GIT_CONFIG_')}
+    assert integration.git(integration.ROOT, 'rev-parse', 'HEAD') == revision
+
+
+def test_multitask_rejects_changed_case_before_external_calls(tmp_path, monkeypatch):
+    from scripts import run_ab_multitask as batch
+    manifest = json.loads((batch.PUBLIC / 'dataset_manifest.json').read_text(encoding='utf-8'))
+    manifest['cases'][0]['case_sha256'] = '0' * 64
+    (tmp_path / 'dataset_manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+    monkeypatch.setattr(batch, 'PUBLIC', tmp_path)
+    with pytest.raises(ValueError, match='Frozen dataset case changed'):
+        batch.load_cases()
+
+
+def test_multitask_observer_preserves_real_sdk_return_and_usage(tmp_path):
+    import asyncio
+    from scripts import run_ab_multitask as batch
+    seen = []
+    result = SimpleNamespace(model_calls=1, input_tokens=7, output_tokens=4)
+
+    async def native(*args):
+        seen.append(args)
+        return 'unchanged native response'
+
+    records = []
+    wrapped = batch.observed_query(native, records, tmp_path / 'observation.json', ['hidden-sentinel'])
+    assert asyncio.run(wrapped('public prompt', 'work', 'sdk', 'grant', result)) == 'unchanged native response'
+    assert seen == [('public prompt', 'work', 'sdk', 'grant', result)]
+    assert records[0]['usage'] == {'model_calls': 1, 'input_tokens': 7, 'output_tokens': 4}
+
+
+def test_multitask_observer_blocks_hidden_prompt_before_model(tmp_path):
+    import asyncio
+    from scripts import run_ab_multitask as batch
+    seen = []
+
+    async def native(*args):
+        seen.append(args)
+
+    wrapped = batch.observed_query(native, [], tmp_path / 'observation.json', ['hidden-sentinel'])
+    with pytest.raises(RuntimeError, match='Protected test content'):
+        asyncio.run(wrapped('contains hidden-sentinel', None, None, None, None))
+    assert not seen and not (tmp_path / 'observation.json').exists()
 
 
 def test_adapter_preserves_prompt_response_and_usage_and_limits_calls():
@@ -158,3 +217,217 @@ def test_offline_run_does_not_request_credentials(monkeypatch, capsys):
     monkeypatch.setattr(integration, "run", run)
     assert integration.main(["--config", str(config_path), "--run"]) == 0
     assert json.loads(capsys.readouterr().out)["actual_model_request_attempts"] == 0
+
+
+def test_live_no_rag_rejects_inline_credentials_and_other_routes():
+    from scripts import run_ab_live_no_rag as live
+
+    config = json.loads(live.DEFAULT_CONFIG.read_text(encoding="utf-8"))
+    changed = deepcopy(config)
+    changed["provider"]["api_key"] = "private-test-token"
+    with pytest.raises(ValueError, match="official DeepSeek"):
+        live.preflight(changed)
+    changed = deepcopy(config)
+    changed["runtime"]["routing_mode"] = "always_rag"
+    with pytest.raises(ValueError, match="no_rag"):
+        live.preflight(changed)
+
+
+def test_live_check_only_does_not_load_a_or_call_models(monkeypatch, capsys):
+    from scripts import run_ab_live_no_rag as live
+
+    monkeypatch.setattr(live, "preflight", lambda _config: {"checked": True})
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("Check-only must not run modules")
+
+    monkeypatch.setattr(live, "run", unexpected)
+    assert live.main([]) == 0
+    assert json.loads(capsys.readouterr().out) == {"mode": "check_only", "checked": True}
+
+
+def test_live_a_uses_pinned_real_tokenizer_and_public_factory(monkeypatch):
+    import sys
+    from scripts import run_ab_live_no_rag as live
+
+    observed = {}
+
+    class Tokenizer:
+        @staticmethod
+        def from_file(path):
+            observed["path"] = path
+            return Tokenizer()
+
+        def encode(self, text, *, add_special_tokens):
+            observed.update(text=text, add_special_tokens=add_special_tokens)
+            return SimpleNamespace(ids=[42, 43])
+
+    def create_module(**options):
+        observed.update(options)
+        return "public-factory-result"
+
+    monkeypatch.setitem(sys.modules, "tokenizers", SimpleNamespace(Tokenizer=Tokenizer))
+    monkeypatch.setitem(sys.modules, "reliable_a", SimpleNamespace(create_module=create_module))
+    options = json.loads(live.DEFAULT_CONFIG.read_text(encoding="utf-8"))["a_sdk"]
+    before = deepcopy(options)
+    assert live.create_live_a_module(options) == "public-factory-result"
+    assert options == before and observed["use_sdk"] is True
+    assert observed["sdk_config"]["token_counter"]("示例") == 2
+    assert observed["add_special_tokens"] is False
+    assert Path(observed["path"]).is_absolute()
+
+
+def test_a_manifest_generator_preserves_canonical_utf8_bytes(tmp_path):
+    import subprocess
+    import sys
+    from scripts import run_ab_live_no_rag as live
+
+    config = json.loads(live.DEFAULT_CONFIG.read_text(encoding="utf-8"))
+    source = (live.ROOT / config["sources"]["A"]["path"]).resolve()
+    script = source / "modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py"
+    if not script.is_file():
+        pytest.skip("Requires the configured external A checkout")
+    result = subprocess.run([sys.executable, str(script), "--dir", str(tmp_path),
+                             "--workspace", str(tmp_path), "--language", "python"],
+                            capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout)["ok"] is True
+    from agents._shared.python_test_command import PYTHON_BUILD_FILES
+    for name, expected in PYTHON_BUILD_FILES.items():
+        assert (tmp_path / name).read_bytes() == expected.encode("utf-8")
+
+
+def test_dataset_fixed_tests_do_not_embed_the_reference_solution():
+    from scripts import dataset_pilot as data
+
+    case = {"entry": "answer", "instruction": "Return the answer.", "reference": "REFERENCE_SENTINEL",
+            "buggy": "BUGGY_SENTINEL", "public_tests": data.test_source("answer", [([], 42)]),
+            "final_tests": data.test_source("answer", [([], 43)])}
+    inputs = data.build_inputs(case)
+    assert "REFERENCE_SENTINEL" not in json.dumps(inputs)
+    assert "BUGGY_SENTINEL" not in json.dumps(inputs)
+    assert inputs["public_tests"]["test_hash"] != inputs["final_tests"]["test_hash"]
+    assert inputs["final_tests"]["kind"] == "final_hidden"
+    assert inputs["task_spec"]["instruction"] == case["instruction"]
+
+
+def test_dataset_assertion_wrapper_keeps_each_expected_value():
+    import ast
+    from scripts import dataset_pilot as data
+
+    pairs = [([[1, 2]], [1, 2]), (["a'\\\nb"], False)]
+    source = data.test_source("answer", pairs)
+    tree = ast.parse(source)
+    methods = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
+    assert len(methods) == len(pairs)
+    assert all(isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Call) for n in methods)
+    with pytest.raises(ValueError, match="nonempty"):
+        data.test_source("answer", [])
+
+
+def test_dataset_preparation_cannot_overwrite_a_used_split(tmp_path):
+    from scripts import dataset_pilot as data
+
+    (tmp_path / "live_index.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="frozen bundle"):
+        data.prepare(tmp_path, {})
+
+
+def test_live_diagnosis_accuracy_keeps_failed_backend_in_denominator():
+    from evals.runners.run_live_diagnosis_eval import metrics
+
+    rows = [{"truth": {"label": "none"}, "rules": {"prediction": "none"}},
+            {"truth": {"label": "runtime_error"}, "rules": {}},
+            {"truth": {"label": "timeout"}, "rules": {"prediction": "unknown"}},
+            {"truth": {"label": None}, "rules": {"prediction": "none"}}]
+    result = metrics(rows, "rules")
+    assert result["correct"] == 1 and result["total"] == 3
+    assert result["accuracy"] == 1 / 3
+    assert result["truth_unavailable"] == 1
+    assert result["abstain_or_backend_failure"] == 2
+
+
+def test_real_deepseek_diagnosis_facade_preserves_payload_and_usage():
+    from evals.runners.run_live_diagnosis_eval import DeepSeekClient
+
+    requests, calls = [], []
+    response = SimpleNamespace(model_dump=lambda **kwargs: {"usage": {"input_tokens": 10, "output_tokens": 3}})
+    native = SimpleNamespace(messages=SimpleNamespace(
+        count_tokens=lambda **kwargs: SimpleNamespace(input_tokens=10),
+        create=lambda **kwargs: (requests.append(kwargs), response)[1]))
+    native.with_options = lambda **kwargs: native
+    native.close = lambda: None
+    client = DeepSeekClient(native, calls, lambda: None).with_options(timeout=5)
+    messages = [{"role": "user", "content": "Public evidence"}]
+    assert client.messages.count_tokens(model="deepseek-flash", messages=messages).input_tokens == 10
+    assert client.messages.create(model="deepseek-flash", messages=messages, max_tokens=100) is response
+    assert requests[0]["messages"] == messages
+    assert requests[0]["max_tokens"] == 100
+    assert requests[0]["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert calls[0]["response"]["usage"]["output_tokens"] == 3
+
+
+def test_live_diagnosis_syntax_truth_does_not_execute_source(monkeypatch):
+    from evals.runners.run_live_diagnosis_eval import oracle
+    import srp_b.sandbox
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Syntax truth needs no target execution")
+
+    monkeypatch.setattr(srp_b.sandbox, "bounded_command", unexpected)
+    result = oracle("def broken()\n    return 1\n", "", "unused-image")
+    assert result["label"] == "syntax_error" and result["target_executions"] == 0
+
+
+def test_live_diagnosis_caller_budget_matches_grant_without_changing_facts():
+    from evals.runners.run_live_diagnosis_eval import authorize_diagnosis
+    from srp_b.samples import request
+    from srp_b.module import BModule, DIAGNOSE
+    from reliable_codegen.contracts import ContractRegistry
+
+    old = request(DIAGNOSE)
+    new = authorize_diagnosis(old)
+    assert new["payload"]["failure_source"] == old["payload"]["failure_source"]
+    assert new["payload"]["code_artifact"] == old["payload"]["code_artifact"]
+    assert new["call_id"] != old["call_id"]
+    assert new["payload"]["call_grant"]["max_execution_calls"] == 0
+    assert BModule._authorize(new) > 0
+    ContractRegistry().validate_request(DIAGNOSE, new)
+
+
+def test_batch_quix_adapter_preserves_generator_and_tuple_semantics():
+    import ast
+    from evals.runners.run_dataset_batch_eval import quix_tests, safe_input
+
+    generator = quix_tests("flatten", [([[1, [2]]], [1, 2])])
+    tuples = quix_tests("hanoi", [([1, 1, 3], [[1, 3]])])
+    assert "list(flatten(" in generator
+    assert "[(1, 3)]" in tuples
+    ast.parse(generator); ast.parse(tuples)
+    assert safe_input(10 ** 1000) is False
+    assert safe_input(float("inf")) is False
+
+
+def test_diagnosis_model_limit_survives_sdk_with_options():
+    from evals.runners.run_live_diagnosis_eval import DeepSeekClient
+
+    native = SimpleNamespace(messages=SimpleNamespace(create=lambda **kwargs: SimpleNamespace(model_dump=lambda **opts: {})))
+    native.with_options = lambda **kwargs: native
+    calls = []
+    client = DeepSeekClient(native, calls, lambda: None, max_calls=1).with_options(timeout=5)
+    client.messages.create(model="deepseek-flash")
+    with pytest.raises(RuntimeError, match="limit reached"):
+        client.messages.create(model="deepseek-flash")
+    assert len(calls) == 1
+
+
+def test_empty_generation_group_never_submits_a_model_request(monkeypatch):
+    import openai
+    from evals.runners.run_live_diagnosis_eval import generate
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "not-a-real-key")
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Empty selection must not create a client")
+    monkeypatch.setattr(openai, "OpenAI", unexpected)
+    record = {"generation_calls": []}
+    assert generate([], record, lambda: None) == {}
+    assert record["generation_calls"] == []

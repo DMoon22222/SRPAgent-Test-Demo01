@@ -180,3 +180,188 @@ python -B python_service/scripts/run_abc_integration.py --run
 ```
 
 默认只检查；`--run` 使用本轮离线 A/C 夹具及真实 B Docker，不需要模型密钥。原 DeepSeek 配置为 11 月 7 日固定版本复现材料，继续保留，需选择其对应源码。正式 O 接收、A 自生成测试的 O 登记流程及全真实 M1 均不因发布改为已完成。
+
+## 2026-12-05：真实 A/B 与 C 无检索决策本地联调
+
+本次为未提交、未推送的本地验证。B 运行核心保持 b75f342（HEAD 8e220bf）；C/O 保持 0d441d7；A 以 ffef492 为基础，增加以下必要 Windows 兼容补丁，不能描述为未改动的远端 A：
+
+- `generate_manifest.py` 的两处辅助文件写入显式指定 LF，避免 Windows CRLF 不满足 A 自身的规范字节校验。
+- `public_runner.py` 在全部路径授权检查通过后，仅对将被替换的源码清除 Windows 只读属性；写入后仍恢复只读。固定测试、构建、父版本及路径守卫保持。
+
+配置明确列出两个文件的本地摘要，预检拒绝其他未登记的 A/B/C 运行源码变动。首次构建失败及首次修复失败保留原件；先离线复现、修复并验证兼容问题，再重跑受影响分支，没有重跑已通过的自然生成链。
+
+### 环境与配置
+
+复用 `python_service/.venv`，安装 `claude-agent-sdk==0.2.178`、`PyYAML==6.0.4`、`tokenizers==0.23.3`；SDK 自带 CLI 为 2.1.318，不改系统现有 CLI。现有 OpenAI SDK 为 2.53.0，`pip check` 无依赖冲突。不是全新依赖环境安装验证。
+
+A 使用公开 `reliable_a:create_module(use_sdk=True, sdk_config=...)`，接入 DeepSeek 官方 Anthropic 兼容端点；C 保留公开模块和提示，仅适配官方 DeepSeek OpenAI 兼容调用。凭据从已有 `DEEPSEEK_API_KEY` 读取，只在本次进程使用；不写配置、日志或 Git。两项现有本机假 API 连线测试通过，不计真实模型调用。
+
+模型为 `deepseek-flash`；官方 `/models` 返回 DeepSeek-V4.1-Flash、窗口 1,048,576。使用官方 Hugging Face tokenizer，固定 revision `314113f8a7dadb388215396ba5fbee2c610a04d6`，只下载 tokenizer JSON、不下载模型权重。文件位于忽略的 `.interop/model-cache/`，摘要和来源 URL 在配置内；不是字符数替代。输入上限 32,768，输出预留 8,192，安全余量 512，SDK 附加输入上界沿用 A 对相同 SDK/CLI 的 8,192 配置。实际调用用量另由服务端返回并经现有守卫核对。
+
+保持 O 同进程 LocalTransport、外部固定 unittest 公开/隐藏测试、B 规则诊断与固定 Docker 镜像。O 单次 A/C 模型授权仍为一次，不启用内部多轮扩权；最多一次修复。`no_rag`、零检索预算、零证据额度，运行入口额外拒绝 C retrieve/assess。没有更改共同 Schema、O 预算逻辑或测试采纳政策。
+
+### 实际结果
+
+所有运行原件均在私有忽略目录 `python_service/.interop/ab-live-no-rag/`，保留失败，不上传隐藏材料。
+
+| 原件目录 | 组成与结果 | 模型调用 / tokens | B 目标执行 |
+| --- | --- | --- | --- |
+| `20261205T052221565409Z-natural` | 初次 A 构建辅助文件换行不一致，blocked / human_review | 1 / 1266 | 0 |
+| `20261205T052501892905Z-natural` | 真实 A 生成→B 公开测试→B 隐藏验收，accepted / mock=false | 1 / 1197 | 2 |
+| `20261205T052527900789Z-seeded-repair` | B 失败/诊断、C 真实无检索；A 修复因只读文件替换受阻，human_review | 2 / 11424 | 1 |
+| `20261205T052710658834Z-seeded-repair` | 人工错误父代码→B 失败/诊断→C 真实无检索→A 真实修复→B 复测及隐藏验收，accepted / mock=true | 2 / 11460 | 3 |
+
+合计真实模型调用 **6 次、25347 tokens**，B 目标执行 **6 次**，包括两次失败运行；只统计成功链会低估本次成本。C 两次原始模型回复均为 `no_retrieval`，实际检索和 assess 调用为 0。最终修复链核对原始失败进入 C/A、反馈诊断不重跑、固定测试、父子版本、隐藏测试不进入 A/C，检查通过。新增入口定向测试、构建字节回归和 A 现有 no_rag/越权保护测试通过；初次测试的临时目录权限错误及漏导入修正后，仅补验受影响项。
+
+自然生成首轮直接通过，C 和修复未触发。故障样例使用明确标记的确定性初始减法代码，仅 C 决策和 A 修复调用真实模型，因此该链保留 mock=true。它证明修复交接，不是 A 自然生成失败后的全真实链；不代表真实 C 检索、RAG 收益、10 题任务集、完整 M1 或 O 正式签收。
+
+### 使用入口
+
+先准备配置中的 tokenizer 文件及两处显式 A 兼容补丁，使用已有环境变量，从 B 仓库根目录执行：
+
+```powershell
+python_service/.venv/Scripts/python.exe -B python_service/scripts/run_ab_live_no_rag.py
+python_service/.venv/Scripts/python.exe -B python_service/scripts/run_ab_live_no_rag.py --run
+# 独立故障注入链；不是真实生成失败，按需运行。
+python_service/.venv/Scripts/python.exe -B python_service/scripts/run_ab_live_no_rag.py --run --scenario seeded-repair
+```
+
+配置为 [config.ab-live.no-rag.example.json](integration/config.ab-live.no-rag.example.json)。默认预检不调用模型或 Docker；实际运行产生新的私有记录。已通过的本次链不为增加通过次数而重复运行。两处 A 补丁仍需向 A 组反馈并由其接收，未代替 A 提交或推送。
+
+## 2026-12-05 后续：12 题开发子集与真实冒烟
+
+这批任务独立于前述加法验证，不能沿用其通过结论。来源为 HumanEvalPlus v0.1.10、QuixBugs 固定提交 `4257f44b0ff1181dedaedee6a447e133219fcebf`、两道自建 Python 3.11.5 标准库 API 题。先登记计划和选题，再准备判定器；固定测试清单冻结后才调用模型。
+
+| 类别 | 已固定任务 |
+| --- | --- |
+| HumanEval+ 生成 6 题 | 6 parse_nested_parens、14 all_prefixes、26 remove_duplicates、35 max_element、43 pairs_sum_to_zero、63 fibfib |
+| QuixBugs 已有缺陷 4 题 | find_first_in_sorted、is_valid_parenthesization、lis、max_sublist_sum |
+| 自建 API 2 题 | bisect 重复值计数、Decimal ROUND_HALF_UP 字符串金额舍入 |
+
+HumanEval+ 保留全部原始 base 输入，按源顺序选最多 16 个不重复的增强输入；字符串/列表长度最多 32，fibfib 的 n 不超过 100，界限及排除数均登记。QuixBugs 原 JSON 测试按偶数下标公开、奇数下标最终验收，不改预期。12 题共 46 条公开断言、117 条受保护最终断言，公开/最终输入无重复。全部是开发数据，`final_hidden` 只表示单 run 可见性隔离，不表示模型未见题或独立 benchmark。
+
+HumanEval+ 输入以公开发布包为源，参考实现只在真实 B Docker 内产生预期，再复验冻结断言；没有在宿主执行或导入数据集目标源码，没有给模型参考实现。所有 12 道参考实现通过冻结断言；4 道原始缺陷中，find_first_in_sorted 超时/测试结果未知，其余 3 道产生实际断言失败，不能把超时写成测试失败。此阶段真实 B 目标执行 22 次、模型 0 次。后续补来源链接时复用了原执行事实，没有重复已通过执行。
+
+两份 CPython v3.11.5 的 bisect/decimal 原始文档保留来源、版本、原始内容摘要和段落起始行，共 656 个段落。原文、参考解答、受保护测试、模型输出分开保存；知识材料不包含任务参考解答、测试或最终反馈。当前只是供 C 接入的真实资料，未实现/验证 C 真实检索或合格证据打包。
+
+许可原件随私有资料保留：EvalPlus 发布包 Apache-2.0、原始 HumanEval MIT、QuixBugs MIT、Python 文档 PSF（代码示例另有 0BSD）。数据集原文与解答不进 Git。共同仓库只新增规范要求的脱敏 `plan.json`、`dataset_manifest.json`、`run_index.jsonl`，位于 `experiments/b-dataset-pilot-20261205/`；清单保存来源版本、选择规则、数量、摘要与限制，不保存题目原文或隐藏断言。
+
+### 三道预登记真实冒烟的实际结果
+
+沿用相同 A/B/C/O 及显式 A Windows 补丁、真实 DeepSeek、B 固定镜像和 no_rag 政策。没有扩大单次授权、放宽文件保护，或按模型结果换题。
+
+| 任务 | 终态与原因 | 模型调用 / tokens | B 目标执行 |
+| --- | --- | --- | --- |
+| HumanEval/26 | human_review；A 返回“SDK generation attempted to update a fixed or unsupported file”，交接前被拒 | 1 / 1869 | 0 |
+| QuixBugs/find_first_in_sorted | human_review；真实 B 超时，诊断 next_action=collect_information，O 以 NON_CODE_FAILURE_REQUIRES_REVIEW 停止 | 0 / 0 | 1 |
+| SRP/decimal_round | human_review；同样触发 A 固定/不支持文件更新保护 | 1 / 2099 | 0 |
+
+本轮 3 道冒烟 accepted 为 0，但不能据此报告通用代码正确率为 0%。两次停在 A 输出政策，一次停在超时后信息不足；C decide/retrieve/assess 实际调用均为 0。真实模型共 2 次、3968 tokens，B 执行共 23 次（准备 22＋冒烟 1）。另 9 道任务没有运行真实模型；不能把参考实现通过写成 A 通过。没有根据最终验收反馈改提示、测试或选题。
+
+适配相关单元测试 17 项通过，之后新增已使用数据集不可重写保护专项 1 项通过；没有重复模型调用或执行全量回归。模型运行后的工具补充仅禁止覆盖已使用的任务集，原始计划/清单和运行时工具摘要均保留。阻断应分别交由 A 输出约束复核、超时公共证据与诊断政策复核处理，本次未自动修复对方算法或更改 B 对未知结果的处理。
+
+私有资料根目录为 `python_service/.interop/dataset-pilot-20261205/`：`bundle.json` 包含完整测试/参考实现，`oracle.json` 为准备执行原件，`knowledge.json` 为带位置文档段落，`live_index.json` 和 `live/` 保存三道实际尝试。不可整目录发布。准备命令为 `python_service/.venv/Scripts/python.exe -B python_service/scripts/dataset_pilot.py prepare --docker`；有模型记录后工具拒绝覆盖该任务集。真实冒烟为 `... dataset_pilot.py live --task <预登记任务ID>`，同题尝试后不自动重跑；后续扩展应另登记计划版本。
+
+本次完成数据准备和可复现的受阻接入验证，不代表 12 题真实模型验收、C 检索、RAG 收益或 M1 签收。所有修改尚未提交、推送。
+
+## 2026-12-05 后续：B 真实模型错误判断双后端对照
+
+按用户明确选择，比较 B 默认规则诊断和真实 DeepSeek 模型增强诊断。为聚焦 B，模型直接生成单文件源码，不经过 A 的交接包装，也不调用 C/O；不以此替代前述 ABC 接入结果。先固定 16 个样本槽位、判定方法与预算，再调用模型：8 个原任务正常生成，8 个要求模型产生指定缺陷的受控变体，所有源码均来自真实模型、没有手改。受控变体不是自然模型错误。
+
+独立标签由 AST（只解析不执行）和单独的 Docker unittest 结果采集器给出，不采用模型自报类别或 B 返回的类别。裁判仅复用 B 的有界管道工具，未复用 B 的结果解析或诊断。B 随后实际静态检查/执行，相同公开事实分别送两个诊断后端；不提供参考实现、隐藏测试或缺陷意图。全部目标源码只在禁网、只读、非 root、限资源容器内运行。
+
+| 指标 | 默认规则 | 真实 DeepSeek 增强 |
+| --- | --- | --- |
+| 错误类别与独立标签一致 | 16/16（100%） | 16/16（100%） |
+| 有错/无错判断一致 | 16/16（100%） | 16/16（100%） |
+| 错误样本检出 | 7/7 | 7/7 |
+| 正常样本误报 | 0/9 | 0/9 |
+| 错误样本漏报 | 0/7 | 0/7 |
+| 阶段标签一致 | 16/16 | 16/16 |
+| 诊断完成 | 16/16 | 16/16 |
+| 诊断阶段实际目标执行 | 0 | 0 |
+
+实际类别为 none 9、syntax_error 1、runtime_error 4、test_failure 1、timeout 1。8 个正常生成样本均通过本轮公开测试；要求“不闭合括号”的变体实际生成了有效程序，也按 none 评分，没有按意图强贴错误标签。分类只针对固定公开测试观察，不表示代码在所有输入上正确。
+
+B 的现有模型后端只增强根因说明，类别、原始事实和证据守卫仍来自相同规则。因此两列相同不证明模型提高分类正确率。DeepSeek 实际解释 6 个错误样本，能指出缺冒号、未定义变量、字符串加整数、除零、空列表索引及去重语义偏差；规则多给通用错误说明。超时样本两者均保留 root_cause=null / collect_information，未为凑模型调用强造根因。解释支持性仅由本次 Codex 对代码/事实初查，独立人工审核 0，不报告通用根因解释准确率。
+
+真实模型共 8 次、73232 tokens：生成 2 次/6470 tokens，B 解释 6 次/66762 tokens；其余 10 个样本没有推理。SDK 为 B 已声明的 Anthropic 1.17.0，通过 DeepSeek 官方兼容接口，token 预检真实可用。调用方 SDK 适配只显式关闭 thinking，不替换模型响应、不改 B 提示、类别、Schema、守卫或核心代码。
+
+首次评测调用方单次 token 授权 33792 大于沿用夹具的 8192 总预算，32 个诊断请求被 GRANT_EXCEEDS_BUDGET 正确拒绝，模型诊断调用 0。原计划和请求响应保留，另登记调用方修正：匹配新预算、授权和关联编号后，仅复用 16 份原始事实补做诊断；未重生成、重测或调整分类规则。独立裁判执行 15 次、B 执行 15 次，共 30 次目标执行；语法错误只解析，预算修正后新增目标执行 0。
+
+评分分母、真实 SDK 适配、禁止宿主执行源码三项离线测试通过，调用方预算匹配/事实保持专项 1 项通过，依赖检查通过。完整原件在 `python_service/.interop/b-live-diagnosis-20261205/raw.json`，包含原预检拒绝、独立观察、真实 B 事实及两后端逐例响应；不可整目录上传。共同仓库 `experiments/b-live-diagnosis-20261205/` 保存预登记计划、调用方修正说明与脱敏 `analysis.json`；执行入口及限制见 [evals README](../evals/README.md)。全部为小规模开发评测，不能称盲测、独立自然错误集、全真实 ABC 或 M1 签收。修改尚未提交、推送。
+
+## 2026-12-05 新增 40 题 B 双后端验证（本地未发布）
+
+继续使用现有 HumanEval+ v0.1.10 与 QuixBugs 固定版本，从未使用过的题号中以 seed=20261205 各抽 20 题。20 个 HumanEval 由真实 DeepSeek 正常生成，不指示制造缺陷；20 个 QuixBugs 使用上游原有缺陷代码。所有参考实现先在独立 Docker 验证，公开断言共 571 条；保留上游测试转换与默认慢用例跳过语义。生成只见 base 测试，B 诊断见固定公开事实，不发送参考答案或留存测试。
+
+| 本批范围 | 默认规则 | 真实 DeepSeek 增强 |
+| --- | --- | --- |
+| HumanEval 正常生成 20 题 | 20/20（100%） | 19/20（95%） |
+| QuixBugs 有可靠真值 17 题 | 16/17（94.1%） | 14/17（82.4%） |
+| 主分类正确率，含 unknown 和后端阻止 | 36/37（97.3%） | 33/37（89.2%） |
+| 按计划全部 40 题的正确完成比例 | 36/40（90%） | 33/40（82.5%） |
+| 正常代码误报 | 0/18 | 0/18 |
+| 明确将错误判为 none | 0/19 | 0/19 |
+| unknown / 模型输入超限阻止 | 1 / 0 | 1 / 3 |
+
+37 个有真值样本为 none 18、test_failure 17、timeout 1、runtime_error 1。HumanEval/130 的递推与 HumanEval/103 的舍入实现自然生成错误，规则均检出；模型对前者输入超限，对后者完成解释。QuixBugs/pascal 同时存在断言失败和 IndexError，独立裁判按预登记优先级标为 runtime_error，而 B 两后端保守返回 unknown / collect_information，因此本轮计为未正确分类，不是判定成功。模型另在 subsequences、wrap 输入超过固定 32768 token 授权，未提高额度或重试。
+
+mergesort、find_in_sorted、gcd 的独立裁判输出超过留存上限，三题保留为无法可靠取得真值，未执行后续 B 诊断；不纳入 37 题准确率，仍计入计划总数和完成比例。未知和阻止不算正确；不能因误报/明确漏报均为 0 就称所有错误均已检出。模型后端与默认后端仍共用分类规则，只增强解释，因此上述差异主要是输入限制与完成率，不是两套独立分类器比较。独立人工根因审核 0，不报告根因语义正确率。
+
+实际模型调用 18 次：生成 4 次/15351 tokens，诊断 14 次/299414 tokens（含缓存输入），总计 314765 tokens；其余 20 个已完成的模型后端结果因无可解释假设而不调用模型。参考执行 60 次，候选独立裁判执行 40 次，B 候选执行 37 次，总计 137 次受控目标执行；诊断阶段再执行 0。全部调用无推理重试，B 核心、公共契约和安全守卫未修改。评测工具相关 4 项单元检查通过，未运行全量回归。
+
+预登记、模型请求前冻结补充、清单和脱敏 `analysis.json` 位于规范仓库 `experiments/b-dataset-batch40-20261205/`；私有源码、请求、测试和原件在 B 忽略目录 `python_service/.interop/b-dataset-batch40-20261205/`。执行方式见 [evals README](../evals/README.md)。本批是 B 开发验证，不是完整 benchmark、全真实 ABC 闭环或 M1 签收。未提交、未推送。
+
+## 2026-12-05：A+B 多题真实生成与修复验证（本地未发布）
+
+本轮按固定清单验证 8 道真实 A 生成题和 3 道上游缺陷修复题，经现有 O/LocalTransport 调度，B 使用真实 Docker 与默认规则诊断；需要修复时 C 只进行真实 no_retrieval 决策，不调用 retrieve/assess。数据复用前两批冻结材料，没有调整断言或给 A/C 参考答案、隐藏测试。两道新增题的隐藏参考检查分别通过；其他已通过的参考事实复用。
+
+| 类别 | 固定题目 | 实际结果 |
+| --- | --- | --- |
+| 真实 A 生成 8 题 | HumanEval/26、35、43、63、103、115，SRP/decimal_round、bisect_count | 生成交接 8/8；公开与隐藏验收通过 7/8 |
+| 真实 A 修复上游缺陷 3 题 | QuixBugs/is_valid_parenthesization、lis、max_sublist_sum | 首批 2/3；证据字段说明修正后仅复核 lis 并通过，最终三个父问题均通过公开/隐藏测试 |
+
+首批统一配置 11 题为 accepted 9、stopped 1、human_review 1；随后只复核被协议字段阻止的 lis。按每题最新结果为 10/11，但这是包含一次显式版本变更复核的功能验证，不能写成同一配置独立 benchmark 的通过率。QuixBugs 初始代码来自上游、由标记的 seed 适配器交付，保留 mock=true；其 A 修复与 C 决策是真实模型。自然生成验收成功的 7 题为 mock=false。
+
+### 修正及证据
+
+1. A 的固定测试生成提示原先既要求生成全部测试，又要求不更新 provided_tests。离线回归确认该歧义；改为固定测试场景只交付源码，明确禁止把固定测试（即使内容不变）放进 file_updates，版本为 `a-public-structured-v5-fixed-tests`。原先受阻的 HumanEval/26 与 decimal_round 在本批均通过。旧失败没有保留实际越权文件路径，不能断言其历史原因已逐条重建；修正前带观察记录的 HumanEval/26 也已通过，说明阻塞并非每次必现。
+2. B 联调入口使用 `patch.dict(os.environ)` 恢复整个环境表，Windows 会丢失 Git 配置中继承的空值，后续 Git 预检报 missing GIT_CONFIG_VALUE。已离线复现，改为仅恢复入口显式设置的环境变量。两次中断均在下一题 API/目标工作前，显式核对空任务目录后继续，未重跑已通过题目或参考执行，没有改 Git 配置/授权。
+3. lis 首次真实修复把 B 的 execution_id 写入 C evidence_ids，现有守卫正确拒绝。A 通用修复提示补充“B 执行事实 ID 不是 C 证据 ID；无证据包必须返回空数组”，版本为 `a-public-repair-v36-evidence-scope`。不删除模型返回的错误 ID、不放宽证据资格；只在新配置下复核这一条失败链，真实修复及公开/隐藏验收通过。
+
+两处原有 Windows 兼容补丁继续保留。A 仍以 ffef492 为基础，当前注册的 3 个改动文件为 generate_manifest.py、public_runner.py、test_sdk_alignment.py；具体摘要和各阶段配置保存在计划补充及私有原件。B 运行核心 b75f342、C/O 0d441d7、公共 Schema、固定测试、预算、父版本和沙箱限制未修改。25 项固定测试/路径/生成相关回归、3 项批量工具检查、1 项环境恢复回归、12 项修复证据及非法交接回归通过；测试组存在重叠，不声称全量回归。
+
+### 仍未通过的真实算法修复
+
+HumanEval/103（rounded_avg）真实生成在公开测试通过 18/20；B 识别 test_failure，C 无检索，A 返回了真实修复交接。模型把舍入表达式改成错误的减法式，复测降为 4/20，O 按 `MAX_REPAIRS_REACHED` 停止，未进入隐藏验收。原模型响应、父子代码与失败事实保留；没有手改生成代码、删除测试或增加修复轮数。因此已验证自然失败反馈和真实修复尝试，但尚无成功的自然生成失败后修复样例；不能将上游缺陷修复替代这一结论。
+
+### 成本、记录与入口
+
+包括修正前诊断运行、首次失败和 lis 针对性复核，共 19 次真实模型调用、90599 tokens：A 14 次，C 无检索决策 5 次。B 目标执行 28 次，新增参考执行 2 次，合计 30 次；诊断再执行和实际检索均为 0，没有推理自动重试或未知用量。首批本身为 16 次模型/73968 tokens/23 次 B 执行，成本不隐藏首次失败。
+
+入口为 [run_ab_multitask.py](../python_service/scripts/run_ab_multitask.py)，复用 [live 入口](../python_service/scripts/run_ab_live_no_rag.py) 和[当前配置](integration/config.ab-live.no-rag.example.json)。默认运行只做数据和版本检查，不调用模型；`--run` 是收费真实运行。本次已完成的批次不能覆盖或重跑；`--resume` 仅用于确认尚无 API/目标记录的中断任务，不能重试未知调用或已完成批次。当前文件是记录后版本，重现实验需按计划选择对应阶段源码与配置，另建获授权实验记录。
+
+规范仓库 `experiments/ab-multitask-20261205/` 保存计划、阶段补充、固定清单及脱敏 analysis.json。私有原件位于 B 忽略目录 `.interop/ab-multitask-20261205/`，其中 batch_index.json 保留首批结果，evidence-scope-recheck/ 保留 lis 复核，diagnostic-before-fix/ 保留修正前诊断。原始记录和隐藏材料不得整目录上传。A 的本地修改仍需 A 组评审；未提交、推送或代填正式验收/M1 状态。
+
+## 2026-12-05 B 分支交付：真实联调工具、补丁与实验结果
+
+本次交付包括真实 no_rag 联调入口、数据适配工具、B 双后端评测和多题 A+B 联调工具，以及对应测试、配置和脱敏结论。此前各实验段落中的“尚未提交/推送”描述实验完成时的状态；本节为后续 B 分支交付入口。B 核心仍为 b75f342、软件版本 0.4.0，公共 Schema 和安全守卫不变。
+
+| 实验 | 规范仓库 B 分支结果入口 | 结论范围 |
+| --- | --- | --- |
+| 12 题数据准备及 3 题真实冒烟 | [数据清单](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/blob/b/local-v2-handoff/experiments/b-dataset-pilot-20261205/dataset_manifest.json)、[运行索引](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/blob/b/local-v2-handoff/experiments/b-dataset-pilot-20261205/run_index.jsonl) | 参考通过；当时真实冒烟均受阻，保留原结果 |
+| B 16 样本双后端对照 | [逐例统计](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/blob/b/local-v2-handoff/experiments/b-live-diagnosis-20261205/analysis.json) | 正常生成 8＋受控变体 8，两后端分类均 16/16；非自然错误泛化成绩 |
+| 新增 40 题 B 对照 | [逐例统计](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/blob/b/local-v2-handoff/experiments/b-dataset-batch40-20261205/analysis.json) | 37 题有可靠真值，规则 36/37、增强 33/37；所有超限和未知保留 |
+| A+B 多题真实生成/修复 | [逐例统计](https://github.com/H1Unter3/Collaborative_Reliable_CodeGen_Loop/blob/b/local-v2-handoff/experiments/ab-multitask-20261205/analysis.json) | 真实生成验收 7/8；上游缺陷修复初批 2/3、lis 协议复核后最终 3/3；自然舍入错误修复仍失败 |
+
+### A 补丁与阶段对应
+
+B 交付携带两个小型评审补丁，不替 A 组修改远端分支或确认接收。两份均以 A `ffef49222745f3d12509bc371acfe3b275173b0f` 为基线，选择其中一份应用，不能叠加：
+
+- [初批补丁](integration/a-ffef492-initial-batch-20261205.patch)：固定测试生成提示 v5、原修复提示 v35，以及已登记的 Windows 兼容修正。逐文件 SHA 与初批 `plan-amendment.json.checked_sources.A` 一致。
+- [最终补丁](integration/a-ffef492-interop-20261205.patch)：另含修复证据范围提示 v36 和相关回归，对应 lis 针对性复核及当前 [live 配置](integration/config.ab-live.no-rag.example.json) 的 A 摘要。
+
+两份补丁均已在临时目录从固定基线应用并核对全部 3 个文件哈希，没有重跑模型实验。应在该基线的干净 A checkout 中先执行 `git apply --check <补丁路径>`，再执行 `git apply <补丁路径>`；保持项目原有 LF 属性。初批复现需使用计划记录的初批 A 摘要，不能混用最终配置。实验期间的环境恢复与元数据修正均按阶段保留原始摘要；当前批量工具不是覆盖历史批次的命令。
+
+数据集原文、参考实现、隐藏测试、模型请求/响应、私有运行状态和密钥均不随 Git 发布。工具读取固定的私有材料；复现者需按清单取得获授权数据及对应版本，已有运行不得覆盖。规范仓库保存计划、清单和脱敏结果；原始运行在本地忽略目录保留。
