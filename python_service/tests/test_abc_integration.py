@@ -29,9 +29,18 @@ def test_scoped_runtime_environment_preserves_inherited_git_configuration(monkey
 
 def test_multitask_rejects_changed_case_before_external_calls(tmp_path, monkeypatch):
     from scripts import run_ab_multitask as batch
-    manifest = json.loads((batch.PUBLIC / 'dataset_manifest.json').read_text(encoding='utf-8'))
-    manifest['cases'][0]['case_sha256'] = '0' * 64
+    # Keep the offline guard test independent of private datasets and checkouts.
+    data_root = tmp_path / 'python_service/.interop'
+    old = data_root / 'dataset-pilot-20261205/bundle.json'
+    new = data_root / 'b-dataset-batch40-20261205/bundle.json'
+    for path in (old, new):
+        path.parent.mkdir(parents=True)
+    old.write_text(json.dumps({'cases': [{'id': 'Public/unit-case'}]}), encoding='utf-8')
+    new.write_text(json.dumps({'cases': [{'id': cid, 'source_sha256': 'fixture'}
+                                        for cid in ['HumanEval/103', 'HumanEval/115']]}), encoding='utf-8')
+    manifest = {'cases': [{'id': 'Public/unit-case', 'scenario': 'natural', 'case_sha256': '0' * 64}]}
     (tmp_path / 'dataset_manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+    monkeypatch.setattr(batch, 'ROOT', tmp_path)
     monkeypatch.setattr(batch, 'PUBLIC', tmp_path)
     with pytest.raises(ValueError, match='Frozen dataset case changed'):
         batch.load_cases()
