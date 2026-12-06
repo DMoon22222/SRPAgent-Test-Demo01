@@ -1,0 +1,42 @@
+{
+  "sources": {
+    "A": {
+      "path": "../framework-a-review",
+      "revision": "831b51f2690496d3ae1a3d04251ab28c12ab61cf"
+    },
+    "B": {
+      "path": ".",
+      "revision": "b75f342d066cc81f29777314458f1d888605200b"
+    },
+    "C": {
+      "path": "../framework-c",
+      "revision": "0d441d70c4223884aa300e72294a02761886cf36"
+    }
+  },
+  "a_review": {
+    "pytest_compat": true
+  },
+  "c_model_mode": "offline",
+  "provider": {
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "max_calls": 4,
+    "timeout_seconds": 30
+  },
+  "runtime": {
+    "timeout_seconds": 60,
+    "deadline_seconds": 180,
+    "max_repairs": 2,
+    "routing_mode": "always_rag",
+    "budget_limits": {
+      "tokens": 100000,
+      "model_calls": 10,
+      "retrieval_calls": 4,
+      "execution_calls": 5,
+      "wall_time_ms": 180000
+    }
+  },
+  "image": "sha256:f5845583361a42bef20999c1795e8d5bfb9ada8ac9e1f0552889e48e04840c32",
+  "output_root": "python_service/.interop/abc-a831-review"
+}

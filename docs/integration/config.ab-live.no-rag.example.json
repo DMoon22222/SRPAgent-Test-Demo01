@@ -1,0 +1,60 @@
+{
+  "sources": {
+    "A": {
+      "path": "../framework-a-latest",
+      "revision": "ffef49222745f3d12509bc371acfe3b275173b0f",
+      "patches": {
+        "modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py": "6fd8bce42c1700dc45fbad0556920a0dfa97e56c7e02f1ccc51a44adadbf2c91",
+        "modules/a/reliable_a/sdk/public_runner.py": "71340541304786ab173804c56890af5ee7e82b0cbf67673fc3f88aa90112a1a7",
+        "modules/a/tests/test_sdk_alignment.py": "af8cadc37b5a813dac0e1affbb8a3b996c3c2ce6c682fb9ef39797b9d741f74d"
+      }
+    },
+    "B": {
+      "path": ".",
+      "revision": "b75f342d066cc81f29777314458f1d888605200b"
+    },
+    "C": {
+      "path": "../framework-c",
+      "revision": "0d441d70c4223884aa300e72294a02761886cf36"
+    }
+  },
+  "provider": {
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "max_calls": 1,
+    "timeout_seconds": 30
+  },
+  "a_sdk": {
+    "model_id": "deepseek-flash",
+    "context_profile": {
+      "target_tokenizer_id": "deepseek-ai/DeepSeek-V4.1-Flash@314113f8a7dadb388215396ba5fbee2c610a04d6",
+      "context_window_tokens": 1048576,
+      "max_input_tokens": 32768,
+      "reserved_output_tokens": 8192,
+      "safety_margin_tokens": 512,
+      "max_evidence_tokens": 0
+    },
+    "sdk_overhead_tokens": 8192,
+    "tokenizer": {
+      "path": "python_service/.interop/model-cache/deepseek-v41-flash/tokenizer.json",
+      "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+      "source_url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/tokenizer.json"
+    }
+  },
+  "runtime": {
+    "deadline_seconds": 300,
+    "timeout_seconds": 120,
+    "max_repairs": 1,
+    "routing_mode": "no_rag",
+    "budget_limits": {
+      "tokens": 150000,
+      "model_calls": 4,
+      "retrieval_calls": 0,
+      "execution_calls": 4,
+      "wall_time_ms": 300000
+    }
+  },
+  "image": "sha256:f5845583361a42bef20999c1795e8d5bfb9ada8ac9e1f0552889e48e04840c32",
+  "output_root": "python_service/.interop/ab-live-no-rag"
+}
