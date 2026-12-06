@@ -147,8 +147,9 @@ def create_seed_module(case, directory):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(item["content"].encode())
         return RunnerResult(status="CODEGEN_COMPLETE", sandbox=root, model_calls=0, input_tokens=0, output_tokens=0,
-                            truncated=False, finish_reason="upstream-dataset-seed", prompt_version="dataset-no-model",
-                            summary="Existing QuixBugs defective program; not real A generation")
+                            truncated=False, finish_reason="recorded-parent-replay" if "generation_origin" in case else "upstream-dataset-seed",
+                            prompt_version="dataset-no-model",
+                            summary=case.get("generation_origin", "Existing QuixBugs defective program; not real A generation"))
 
     return create_module(runner=fixture)
 

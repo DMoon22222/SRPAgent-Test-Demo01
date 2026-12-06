@@ -20,8 +20,8 @@ from scripts import run_ab_live_no_rag as live
 from scripts import run_abc_integration as common
 
 ROOT = common.ROOT
-DEFAULT_CONFIG = ROOT / 'docs/integration/config.abc-retrieval.live.example.json'
-PUBLIC = ROOT.parent / 'reliable_codegen_framework/experiments/abc-retrieval-20261205'
+DEFAULT_CONFIG = ROOT / 'docs/integration/config.abc-retrieval.expanded.example.json'
+PUBLIC = ROOT.parent / 'reliable_codegen_framework/experiments/abc-context-20261206'
 
 
 def sha(path):
@@ -36,22 +36,45 @@ def save(path, value):
     path.write_text(text, encoding='utf-8', newline='\n')
 
 
+def validate_limits(config):
+    """Keep per-call authorization and O's total reservations consistent."""
+    runtime = config['runtime']
+    repairs = runtime['max_repairs']
+    if runtime['routing_mode'] != 'always_rag' or type(repairs) is not int or repairs < 1:
+        raise ValueError('Use always_rag and a positive repair limit')
+    provider = config['provider']
+    if (provider['base_url'] != 'https://api.deepseek.com' or provider['model'] != 'deepseek-flash'
+            or provider['api_key_env'] != 'DEEPSEEK_API_KEY'
+            or type(provider['max_calls']) is not int or provider['max_calls'] != 2 * repairs):
+        raise ValueError('Authorize one C decide and one assess per repair on the selected official provider')
+    profile = config['a_sdk']['context_profile']
+    if profile['max_evidence_tokens'] <= 0:
+        raise ValueError('Authorize a nonzero evidence allowance')
+    if (any(type(profile[k]) is not int or profile[k] < 0 for k in
+            ['context_window_tokens','max_input_tokens','reserved_output_tokens','safety_margin_tokens','max_evidence_tokens'])
+            or not 0 < profile['context_window_tokens'] <= 1048576
+            or profile['max_input_tokens'] <= 0 or profile['reserved_output_tokens'] <= 0
+            or profile['max_input_tokens'] + profile['reserved_output_tokens'] + profile['safety_margin_tokens'] > profile['context_window_tokens']
+            or profile['max_evidence_tokens'] > profile['max_input_tokens']
+            or not 0 < config['a_sdk']['sdk_overhead_tokens'] < profile['max_input_tokens']):
+        raise ValueError('Invalid authorized model context profile')
+    if (not 0 < provider['timeout_seconds'] <= runtime['timeout_seconds'] <= runtime['deadline_seconds']
+            or runtime['budget_limits']['wall_time_ms'] < runtime['deadline_seconds'] * 1000):
+        raise ValueError('Call timeouts and total wall-time budget must fit the run deadline')
+    # B uses rules (zero model usage); native FTS retrieval uses zero models but
+    # O reserves four model allowances and two searches at each retrieve call.
+    allowances = 3 * repairs + 3
+    limits = runtime['budget_limits']
+    if (limits['model_calls'] < allowances
+            or limits['tokens'] < allowances * (profile['max_input_tokens'] + profile['reserved_output_tokens'])
+            or limits['retrieval_calls'] < 2 * repairs or limits['execution_calls'] < repairs + 2):
+        raise ValueError('Total budget cannot cover the pinned O retrieval reservation')
+
+
 def preflight(config, config_path=DEFAULT_CONFIG):
     if set(config) != {'sources','provider','a_sdk','runtime','image','retrieval','output_root'}:
         raise ValueError('Unexpected retrieval integration configuration')
-    provider = config['provider']
-    if (provider['base_url'] != 'https://api.deepseek.com' or provider['model'] != 'deepseek-flash'
-            or provider['api_key_env'] != 'DEEPSEEK_API_KEY' or provider['max_calls'] != 2):
-        raise ValueError('Use the selected official provider, at most one decide and one assess')
-    if config['runtime']['routing_mode'] != 'always_rag' or config['runtime']['max_repairs'] != 1:
-        raise ValueError('This experiment fixes always_rag and at most one repair')
-    if config['a_sdk']['context_profile']['max_evidence_tokens'] <= 0:
-        raise ValueError('Authorize a nonzero evidence allowance')
-    # Pinned O reserves four model allowances for retrieve after generate/decide.
-    profile=config['a_sdk']['context_profile'];limits=config['runtime']['budget_limits']
-    if (limits['model_calls'] < 6 or limits['tokens'] < 6*(profile['max_input_tokens']+profile['reserved_output_tokens'])
-            or limits['retrieval_calls'] < 2 or limits['execution_calls'] < 3):
-        raise ValueError('Total budget cannot cover the pinned O retrieval reservation')
+    validate_limits(config)
     sources = {}
     for name, spec in config['sources'].items():
         directory = (ROOT / spec['path']).resolve()
@@ -110,7 +133,7 @@ def c_options(config):
                          'tokenizer_id':config['a_sdk']['context_profile']['target_tokenizer_id']}}
 
 
-def prepare(config, checked):
+def prepare(config, checked, *, experiment=PUBLIC):
     load_sources(checked)
     module = create_real_c_module(**c_options(config))
     snapshot = module.knowledge_snapshot()
@@ -118,11 +141,33 @@ def prepare(config, checked):
                 'tokenizer':config['a_sdk']['tokenizer'],
                 'target_tokenizer_id':config['a_sdk']['context_profile']['target_tokenizer_id'],
                 'source_scope':['official_docs'], 'excludes':'No task references, hidden tests or final feedback indexed.'}
-    path = PUBLIC/'knowledge_manifest.json'
+    path = experiment/'knowledge_manifest.json'
     if path.exists() and json.loads(path.read_text(encoding='utf-8')) != manifest:
         raise ValueError('Existing knowledge manifest differs')
+    path.parent.mkdir(parents=True, exist_ok=True)
     save(path,manifest)
     print(json.dumps({'prepared':str(path),'snapshot_id':snapshot['snapshot_id']}))
+
+
+def repair_checks(record, details):
+    """Check all repair rounds, including evidence rejected on later rounds."""
+    public = [x for x in details['executions'] if x['purpose'] == 'feedback']
+    outcomes = [x['test_outcome'] for x in public]
+    diagnoses = [c['response']['payload'] for c in record['calls']
+                 if c['operation'].endswith('/diagnose') and c['response']['payload']['status'] == 'completed']
+    repairs = [c for c in record['a_calls'] if c['operation'].endswith('/repair')]
+    accepted = []
+    for call in repairs:
+        bundle = call['request']['payload']['repair_context'].get('evidence_bundle')
+        response = call['response']['payload']
+        if bundle and bundle['evidence']:
+            cited = (response.get('data') or {}).get('evidence_ids', [])
+            accepted.append(response['status'] == 'completed' and bool(cited)
+                            and set(cited).issubset({x['evidence_id'] for x in bundle['evidence']}))
+    return {'public_failure_then_pass': len(outcomes) >= 2 and outcomes[-1] == 'passed'
+                and all(x == 'failed' for x in outcomes[:-1]),
+            'diagnosis_did_not_reexecute': bool(diagnoses) and all(x['usage']['execution_calls'] == 0 for x in diagnoses),
+            'accepted_evidence_received_and_cited': bool(accepted) and all(accepted)}
 
 
 def run(config, checked, scenario, *, case=None, experiment=PUBLIC, index_path=None):
@@ -148,7 +193,7 @@ def run(config, checked, scenario, *, case=None, experiment=PUBLIC, index_path=N
     elif scenario == 'natural-rounding':
         bundle = json.loads((ROOT/'python_service/.interop/b-dataset-batch40-20261205/bundle.json').read_text(encoding='utf-8'))
         case = next(c for c in bundle['cases'] if c['id']=='HumanEval/103')
-        planned=json.loads((PUBLIC/'plan.json').read_text(encoding='utf-8'))['scenarios'][0]
+        planned=json.loads((experiment/'plan.json').read_text(encoding='utf-8'))['scenarios'][0]
         if (hashlib.sha256(case['public_tests'].encode()).hexdigest()!=planned['public_hash'] or
                 hashlib.sha256(case['final_tests'].encode()).hexdigest()!=planned['final_hash']):
             raise ValueError('Frozen public or hidden tests changed')
@@ -175,7 +220,7 @@ def run(config, checked, scenario, *, case=None, experiment=PUBLIC, index_path=N
     seeded = case is not None and case['kind'] == 'existing_bug'
     record={'record_version':'1.0','scenario':scenario,'status':'prepared',
             'started_at':datetime.now(timezone.utc).isoformat(),'config':config,'checked':checked,
-            'generation_origin':('upstream QuixBugs defective parent; real repair only' if seeded else
+            'generation_origin':(case.get('generation_origin', 'upstream QuixBugs defective parent; real repair only') if seeded else
                                  'real A SDK' if case is not None or scenario=='natural-rounding' else
                                  'controlled add-minus fixture; real repair only'),
             'a_calls':[],'c_calls':[],'c_model_calls':[],'a_sdk_queries':[],'calls':[]}
@@ -236,14 +281,10 @@ def run(config, checked, scenario, *, case=None, experiment=PUBLIC, index_path=N
                 summary=engine.run(**inputs)
             details=common.collect_result(engine,inputs,protected)
             checks=details.pop('checks')
-            received=[c['request']['payload']['repair_context'].get('evidence_bundle') for c in record['a_calls'] if c['operation'].endswith('/repair')]
-            cited=[c['response']['payload']['data'].get('evidence_ids',[]) for c in record['a_calls']
-                   if c['operation'].endswith('/repair') and c['response']['payload']['status']=='completed']
+            checks.update(repair_checks(record, details))
             checks.update(accepted_terminal=summary['state']=='accepted',
                           no_module_errors_or_unknown_usage=not summary['module_errors'] and not summary['unknown_usage_ids'],
-                          real_retrieval_called=any(c['operation'].endswith('/retrieve') for c in record['c_calls']),
-                          accepted_evidence_received_and_cited=bool(received and cited and received[0] and cited[0]) and
-                            set(cited[0]).issubset({i['evidence_id'] for i in received[0]['evidence']}))
+                          real_retrieval_called=any(c['operation'].endswith('/retrieve') for c in record['c_calls']))
             record.update(status='finished',finished_at=datetime.now(timezone.utc).isoformat(),run_summary=summary,
                           checks=checks,**details)
             persist()
@@ -262,9 +303,11 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--prepare',action='store_true');p.add_argument('--run',action='store_true')
     p.add_argument('--scenario',choices=['natural-rounding','controlled-add'],default='natural-rounding')
-    args=p.parse_args();config=json.loads(DEFAULT_CONFIG.read_text(encoding='utf-8'));checked=preflight(config)
-    if args.prepare:prepare(config,checked)
-    elif args.run:run(config,checked,args.scenario)
+    p.add_argument('--config',type=Path,default=DEFAULT_CONFIG)
+    p.add_argument('--experiment',type=Path,default=PUBLIC)
+    args=p.parse_args();config=json.loads(args.config.read_text(encoding='utf-8'));checked=preflight(config,args.config)
+    if args.prepare:prepare(config,checked,experiment=args.experiment)
+    elif args.run:run(config,checked,args.scenario,experiment=args.experiment)
     else:print(json.dumps({'mode':'check_only',**checked},indent=2))
 
 

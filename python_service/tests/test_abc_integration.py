@@ -53,6 +53,89 @@ def test_retrieval_live_c_factory_uses_target_tokenizer_and_public_entry(tmp_pat
     assert 'public_code' not in seen['retrieval_config'] and 'public_tests' not in seen['retrieval_config']
 
 
+@pytest.mark.parametrize('filename', ['config.abc-retrieval.live.example.json',
+                                      'config.abc-retrieval.expanded.example.json'])
+def test_retrieval_live_budgets_fund_every_authorized_round(filename):
+    from reliable_codegen.budget import BudgetLedger
+    from scripts import run_abc_retrieval_live as retrieval
+    config = json.loads((retrieval.DEFAULT_CONFIG.parent/filename).read_text(encoding='utf-8'))
+    retrieval.validate_limits(config)
+    runtime = config['runtime']
+    profile = config['a_sdk']['context_profile']
+    ledger = BudgetLedger(runtime['budget_limits'], runtime['deadline_seconds'])
+    issued = []
+
+    def settle(operation, *, model=False, retrieval=False):
+        call_id = f'round-budget-{len(issued)}'
+        grant = ledger.issue(call_id, '/api/v2/'+operation, profile)
+        issued.append(grant)
+        if operation in {'generate', 'repair'}:
+            assert grant['max_model_calls'] == grant['max_rounds'] == 1
+        ledger.settle(call_id, {'call_id':call_id, 'usage_id':'usage-'+call_id,
+            'aggregation':'leaf', 'children_usage_ids':[],
+            'input_tokens':profile['max_input_tokens'] if model else 0,
+            'output_tokens':profile['reserved_output_tokens'] if model else 0,
+            'model_calls':int(model), 'retrieval_calls':int(retrieval),
+            'execution_calls':int(operation == 'execute')})
+
+    settle('generate', model=True)
+    settle('execute')
+    for _ in range(runtime['max_repairs']):
+        settle('diagnose')  # Native B rules reuse existing execution facts.
+        settle('decide', model=True)
+        settle('retrieve', retrieval=True)  # FTS: no actual model usage.
+        settle('assess', model=True)
+        settle('repair', model=True)
+        settle('execute')
+    settle('execute')  # Final acceptance has a separate execution allowance.
+    assert ledger.used['model_calls'] == 1 + 3 * runtime['max_repairs']
+    assert ledger.used['execution_calls'] == runtime['max_repairs'] + 2
+    assert not ledger.pending and not ledger.unknown_usage_ids
+
+
+@pytest.mark.parametrize('kind', ['provider_calls', 'third_round_tokens', 'context_window'])
+def test_retrieval_live_expanded_limits_reject_inconsistent_caps(kind):
+    from scripts import run_abc_retrieval_live as retrieval
+    config = json.loads(retrieval.DEFAULT_CONFIG.read_text(encoding='utf-8'))
+    if kind == 'provider_calls':
+        config['provider']['max_calls'] = 2
+    elif kind == 'third_round_tokens':
+        config['runtime']['budget_limits']['tokens'] = 6 * (131072 + 16384)
+    else:
+        config['a_sdk']['context_profile']['max_input_tokens'] = 1048576
+    with pytest.raises(ValueError):
+        retrieval.validate_limits(config)
+
+
+def test_retrieval_live_checks_all_repair_rounds_and_their_own_evidence():
+    from scripts import run_abc_retrieval_live as retrieval
+    def repair(evidence_id, cited):
+        return {'operation':'/api/v2/repair',
+            'request':{'payload':{'repair_context':{'evidence_bundle':{'evidence':[{'evidence_id':evidence_id}]}}}},
+            'response':{'payload':{'status':'completed', 'data':{'evidence_ids':cited}}}}
+    calls = [repair('e-1', ['e-1']), repair('e-2', ['e-2'])]
+    record = {'a_calls':calls, 'calls':[{'operation':'/api/v2/diagnose',
+        'response':{'payload':{'status':'completed', 'usage':{'execution_calls':0}}}}]*2}
+    details = {'executions':[{'purpose':'feedback', 'test_outcome':x} for x in ['failed','failed','passed']]}
+    assert all(retrieval.repair_checks(record, details).values())
+    calls[1]['response']['payload']['data']['evidence_ids'] = ['e-1']
+    assert not retrieval.repair_checks(record, details)['accepted_evidence_received_and_cited']
+
+
+def test_recorded_parent_replay_preserves_origin_and_does_not_call_model(tmp_path, monkeypatch):
+    import reliable_a
+    from scripts import dataset_pilot
+    monkeypatch.setattr(reliable_a, 'create_module', lambda **options: options['runner'])
+    origin = 'Replay of prior real A failure; real repair only in this run'
+    case = {'buggy':'def add(a, b): return a-b\n', 'generation_origin':origin}
+    runner = dataset_pilot.create_seed_module(case, tmp_path)
+    result = runner('/api/v2/code/generate', {'call_id':'replayed-parent',
+        'payload':{'provided_tests':{'files':[{'path':'tests/test_main.py','content':'# fixed tests\n'}]}}})
+    assert result.summary == origin and result.finish_reason == 'recorded-parent-replay'
+    assert result.model_calls == result.input_tokens == result.output_tokens == 0
+    assert (result.sandbox/'src/main.py').read_text(encoding='utf-8') == case['buggy']
+
+
 def test_scoped_runtime_environment_preserves_inherited_git_configuration(monkeypatch):
     import os
     from scripts.run_ab_live_no_rag import scoped_environment

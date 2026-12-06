@@ -1,0 +1,67 @@
+{
+  "sources": {
+    "A": {
+      "path": "../framework-a-latest",
+      "revision": "1c8c0ad15bb8b42a62ab2c6dc8cb6865fb8704df",
+      "patches": {
+        "modules/a/agents/code-gen/.claude/skills/sandbox-manifest-generation/scripts/generate_manifest.py": "6fd8bce42c1700dc45fbad0556920a0dfa97e56c7e02f1ccc51a44adadbf2c91",
+        "modules/a/reliable_a/sdk/public_runner.py": "06f27c51d6e4a213f0a4ccd3fc991b904410aa7cb896ce247759a33d4d6b58ac",
+        "modules/a/tests/test_sdk_alignment.py": "938f7df686fadd636b126ba27b17c4681ea9d5d9ab60f3e4ad3778ee5ac88675"
+      }
+    },
+    "B": {
+      "path": ".",
+      "revision": "d05b07e50f1e6217052282bebe575ff430d6077e"
+    },
+    "C": {
+      "path": "../framework-a-latest",
+      "revision": "1c8c0ad15bb8b42a62ab2c6dc8cb6865fb8704df"
+    }
+  },
+  "provider": {
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "max_calls": 6,
+    "timeout_seconds": 60
+  },
+  "a_sdk": {
+    "model_id": "deepseek-flash",
+    "context_profile": {
+      "target_tokenizer_id": "deepseek-ai/DeepSeek-V4.1-Flash@314113f8a7dadb388215396ba5fbee2c610a04d6",
+      "context_window_tokens": 1048576,
+      "max_input_tokens": 131072,
+      "reserved_output_tokens": 16384,
+      "safety_margin_tokens": 512,
+      "max_evidence_tokens": 8192
+    },
+    "sdk_overhead_tokens": 8192,
+    "tokenizer": {
+      "path": "python_service/.interop/model-cache/deepseek-v41-flash/tokenizer.json",
+      "sha256": "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b",
+      "source_url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/tokenizer.json"
+    }
+  },
+  "runtime": {
+    "deadline_seconds": 900,
+    "timeout_seconds": 180,
+    "max_repairs": 3,
+    "routing_mode": "always_rag",
+    "budget_limits": {
+      "tokens": 2500000,
+      "model_calls": 16,
+      "retrieval_calls": 6,
+      "execution_calls": 6,
+      "wall_time_ms": 900000
+    }
+  },
+  "image": "sha256:f5845583361a42bef20999c1795e8d5bfb9ada8ac9e1f0552889e48e04840c32",
+  "output_root": "python_service/.interop/abc-context-20261206",
+  "retrieval": {
+    "path": "python_service/.interop/abc-retrieval-20261205/python-3.11.5-expressions.html",
+    "sha256": "b0e3f362512c637d86bdc411690ddd2def6637d4cd0fbad41cc6241198e1139f",
+    "source_url": "https://docs.python.org/release/3.11.5/reference/expressions.html",
+    "version": "3.11.5",
+    "license": "PSF; code examples additionally 0BSD"
+  }
+}

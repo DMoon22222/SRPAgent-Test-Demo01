@@ -43,6 +43,10 @@
 
 随后按 B 职责补查当前 B/O 边界 42 项，并新增 stdout/stderr 截断事实保留检查 2 项，均通过；执行后端明确为不运行目标代码的测试替身，未新增模型/目标执行。跨组待办及实际签收范围见[接收核对单](docs/integration/receiver_checklist_v0.4.0.md)。
 
+2026-12-06 调整后续联调默认额度：单次输入 128K、输出 16K、证据 8K，最多修复 3 次；总模型窗口仍为 1M。使用[扩展配置](docs/integration/config.abc-retrieval.expanded.example.json)，[真实检索入口](python_service/scripts/run_abc_retrieval_live.py)默认只预检，支持 `--config` 和 `--experiment`。旧配置及 50 题结果保留；本次仅完成离线额度验证，详见[交付记录](docs/local_v2_handoff_v0.4.0.md#2026-12-06后续联调上下文及修复额度调整)。
+
+同日真实模型复测复用原三份 A 失败代码：HumanEval/10 修复并通过公开/隐藏验收，81 因变更声明不一致停止，132 完成三次修复仍失败。新增 18 次真实模型调用，未再遇上下文超限；初始代码重放与真实修复分开标记，详见[复测记录](docs/local_v2_handoff_v0.4.0.md#同日真实模型复测)。
+
 ## 团队职责
 
 | 组别 | 职责 |
